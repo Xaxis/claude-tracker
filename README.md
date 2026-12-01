@@ -616,6 +616,29 @@ from there.
   needs from you with a button for each choice. A tap, a `;1` reply or a message
   there goes back to it as an event.
 
+#### Your own key, for a dashboard that acts for you
+
+The tracker also makes `~/.claude/tracker/owner.key`, readable only by you. It is
+for a service on this machine that carries out what *you* do in a dashboard you
+sign in to, such as Overlook's Sessions, which reaches this machine through the
+director's service. Never give it to the director itself. A request with it:
+
+- may type into, press keys in, run a command in and stop **any** session here,
+  not only the director's. `director pause` doesn't hold it, and it needs no
+  Slack. With Slack set up, what it does shows in the session's thread as
+  *you, in Overlook*, and is held for an open prompt as your replies are;
+- starts a session as `new <folder>` does from Slack: in your own profile, yours,
+  its first message typed once it is up. `POST /sessions` takes
+  `skipPermissions: true` for `--dangerously-skip-permissions`. If Claude asks
+  something first, such as trusting a new folder, the start answers with `asks`
+  and the session's tmux `pane`, and is left for you to answer:
+  `GET /launches/:pane` says how it is getting on, and
+  `POST /launches/:pane/keys` `{ choice: n }` answers;
+- hands a session to the director or takes it back:
+  `POST /sessions/:id/hand` `{ to: "director" | "owner" }`, as `;director` and
+  `;mine` do in its thread;
+- can't read the director's events or post in its thread.
+
 ### Exporting accounts
 
 `claude-tracker accounts export` writes every account to a spreadsheet in
@@ -973,7 +996,9 @@ paired it with, and nowhere else. Its tokens are kept in
 set up can type into the sessions on this one. `claude-tracker slack off` here
 stops that. A program here holding the director key
 (`~/.claude/tracker/director.key`, readable only by you) can start sessions,
-and drive the ones it started or you handed it; all of that shows in Slack. The web server binds
+and drive the ones it started or you handed it; all of that shows in Slack. One
+holding your own key (`~/.claude/tracker/owner.key`, also readable only by you)
+can drive any session here, as you. The web server binds
 to `127.0.0.1` only, and the index lives in `~/.claude/tracker/`. A sync
 connection reaches it only through `sync serve`, which has to show a token kept
 in a file only you can read.

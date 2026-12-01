@@ -18,7 +18,7 @@ import { setMeta } from './db.js';
 import { accountsCsv, exportFileName } from './export.js';
 import { startPanes } from './panes.js';
 import { startBridge, bridgeStatus, readConfig as slackConfig } from './bridge.js';
-import { startDirector, directorKey } from './director.js';
+import { startDirector, directorKey, ownerKey } from './director.js';
 import { machine } from './replica.js';
 import { useLinks, onPanel, panelOf, ask, onBoxControl } from './fleet.js';
 import { setPlanPrice } from './plans.js';
@@ -540,7 +540,7 @@ function startDriving({ sync, log }) {
   let nextId = 1;
 
   // A local service driving sessions here through the tracker (director.js); its key is made now.
-  try { directorKey(); } catch (err) { log(`director key: ${err.message}`); }
+  try { directorKey(); ownerKey(); } catch (err) { log(`director key: ${err.message}`); }
   const director = startDirector({
     log,
     hands: {

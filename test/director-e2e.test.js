@@ -482,3 +482,94 @@ test('one it started that ends on its own goes with its tmux session, its last l
     tmux('kill-session', '-t', '=kappa-dir');
   }
 });
+
+/* --- the owner's key, for Overlook ------------------------------------------------ */
+
+const ownerKey = () => fs.readFileSync(path.join(data, 'owner.key'), 'utf8').trim();
+const asOwner = (method, p, body) => api(method, p, body, { authorization: `Bearer ${ownerKey()}` });
+const okOwner = async (method, p, body) => {
+  const r = await asOwner(method, p, body);
+  assert.equal(r.status, 200, `owner ${method} ${p}: ${JSON.stringify(r.body)}`);
+  return r.body;
+};
+
+test('the owner\'s key types into and answers any session, shown in its thread as the owner\'s, and a pause never holds it', { skip: !hasTmux, timeout: 60_000 }, async () => {
+  assert.match(ownerKey(), /^[0-9a-f]{64}$/);
+  assert.notEqual(ownerKey(), key());
+  assert.equal(fs.statSync(path.join(data, 'owner.key')).mode & 0o777, 0o600);
+  assert.equal((await asOwner('GET', '/sessions', null)).status, 200);
+  assert.equal((await api('GET', '/sessions', null, { authorization: `Bearer ${ownerKey()}`, origin: 'https://overlook.technology' })).status, 403, 'never from a page');
+  // The director's own lane stays its own.
+  assert.equal((await asOwner('GET', '/events?after=0')).status, 403);
+  assert.equal((await asOwner('POST', '/thread', { text: 'x', kind: 'note' })).status, 403);
+  assert.equal((await ok('GET', `/sessions/${t.alpha}`)).owner, 'owner');
+  slack.message({ channel: 'C1', user: 'U1', text: 'director pause' });
+  await until('paused', async () => (await ok('GET', '/sessions')).paused);
+  try {
+    assert.equal((await api('POST', `/sessions/${t.alpha}/type`, { text: 'not the director' })).status, 409);
+    const typed = await okOwner('POST', `/sessions/${t.alpha}/type`, { text: 'typed in Overlook' });
+    assert.equal(typed.sent, true);
+    const alphaT = transcriptOf(t.alphaCwd, t.alpha);
+    await until('it typed', () => prompts(alphaT).includes('typed in Overlook'));
+    assert.ok(!prompts(alphaT).includes('not the director'));
+    await until('the thread to show it as the owner\'s', () => /you, in Overlook\* typed:/.test(inThread(t.alphaThread).map(blocksText).join('\n')));
+    await until('idle', async () => (await okOwner('GET', `/sessions/${t.alpha}`)).state === 'idle');
+    await okOwner('POST', `/sessions/${t.alpha}/type`, { text: 'ASK to run ls from Overlook' });
+    await until('it asks', async () => (await okOwner('GET', `/sessions/${t.alpha}`)).state === 'waiting');
+    await okOwner('POST', `/sessions/${t.alpha}/keys`, { choice: 1 });
+    await until('approved', () => replies(alphaT).includes('approved'));
+    await until('the choice in its thread', () => /you, in Overlook\* chose \*1\. Yes\*/.test(inThread(t.alphaThread).map(blocksText).join('\n')));
+    await until('idle', async () => (await okOwner('GET', `/sessions/${t.alpha}`)).state === 'idle');
+    await okOwner('POST', `/sessions/${t.alpha}/command`, { name: 'compact' });
+    await until('/compact run', () => said(alphaT).some((e) => e.type === 'user' && /<command-name>\/compact</.test(e.message?.content ?? '')));
+  } finally {
+    // Resumed whatever happened, so a failure here is this test's alone.
+    slack.message({ channel: 'C1', user: 'U1', text: 'director resume' });
+    await until('resumed', async () => !(await ok('GET', '/sessions')).paused);
+  }
+});
+
+test('the owner hands a session to the director from Overlook and takes it back; the director cannot', { skip: !hasTmux, timeout: 60_000 }, async () => {
+  assert.equal((await api('POST', `/sessions/${t.alpha}/hand`, { to: 'director' })).status, 403);
+  assert.equal((await asOwner('POST', `/sessions/${t.alpha}/hand`, { to: 'nobody' })).status, 400);
+  assert.deepEqual(await okOwner('POST', `/sessions/${t.alpha}/hand`, { to: 'director' }), { owner: 'director', changed: true });
+  assert.equal((await ok('GET', `/sessions/${t.alpha}`)).owner, 'director');
+  await until('its thread to say so', () => /you, in Overlook\* handed this session to the director/.test(inThread(t.alphaThread).map(blocksText).join('\n')));
+  await ok('POST', `/sessions/${t.alpha}/type`, { text: 'the director, handed it in Overlook' });
+  await until('it typed', () => prompts(transcriptOf(t.alphaCwd, t.alpha)).includes('the director, handed it in Overlook'));
+  assert.deepEqual(await okOwner('POST', `/sessions/${t.alpha}/hand`, { to: 'owner' }), { owner: 'owner', changed: true });
+  assert.equal((await api('POST', `/sessions/${t.alpha}/type`, { text: 'not any more' })).status, 403);
+  const kinds = (await events()).filter((e) => e.session === t.alpha).map((e) => e.kind);
+  assert.deepEqual(kinds.filter((k) => k === 'handed_over' || k === 'taken_back').slice(-2), ['handed_over', 'taken_back']);
+});
+
+test('the owner starts a session as `new <folder>` does: the owner\'s, its first message typed, and a first question left to answer', { skip: !hasTmux, timeout: 90_000 }, async () => {
+  const d = path.join(home, 'work', 'iota');
+  fs.mkdirSync(d, { recursive: true });
+  const r = await okOwner('POST', '/sessions', { cwd: d, name: 'iota-dir', prompt: 'hello from Overlook' });
+  assert.ok(r.id, JSON.stringify(r));
+  assert.equal(r.tmux, 'iota-dir');
+  assert.equal((await ok('GET', `/sessions/${r.id}`)).owner, 'owner', 'the owner\'s, not the director\'s');
+  await until('its first message', () => prompts(transcriptOf(d, r.id)).includes('hello from Overlook'));
+  await until('idle', async () => (await okOwner('GET', `/sessions/${r.id}`)).state === 'idle');
+  await okOwner('POST', `/sessions/${r.id}/stop`);
+  await until('it ended', async () => (await asOwner('GET', `/sessions/${r.id}`)).status === 404);
+  assert.equal(tmux('has-session', '-t', '=iota-dir').status, 0, 'the owner\'s tmux session stays, as one started by hand does');
+
+  const k = path.join(home, 'work', 'kappa');
+  fs.mkdirSync(k, { recursive: true });
+  fs.writeFileSync(path.join(k, '.fake-start'), JSON.stringify({ then: 'ask' }));
+  const a = await okOwner('POST', '/sessions', { cwd: k, name: 'kappa-dir' });
+  assert.equal(a.id, null);
+  assert.match(a.asks.text, /Is this a project you trust\?/);
+  assert.deepEqual(a.asks.choices.map((c) => c.label), ['Yes, I trust this folder', 'No, exit']);
+  const pane = encodeURIComponent(a.pane);
+  assert.equal((await api('GET', `/launches/${pane}`)).status, 403, 'the owner\'s start is not the director\'s');
+  assert.equal((await asOwner('GET', `/launches/${encodeURIComponent('%999')}`)).status, 404);
+  assert.equal((await okOwner('GET', `/launches/${pane}`)).state, 'asking');
+  await okOwner('POST', `/launches/${pane}/keys`, { choice: 1 });
+  const up = await until('kappa up', async () => { const x = await okOwner('GET', `/launches/${pane}`); return x.state === 'up' && x; });
+  assert.equal((await ok('GET', `/sessions/${up.id}`)).owner, 'owner');
+  await okOwner('POST', `/sessions/${up.id}/stop`);
+  for (const n of ['iota-dir', 'kappa-dir']) tmux('kill-session', '-t', `=${n}`);
+});

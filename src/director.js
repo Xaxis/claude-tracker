@@ -17,9 +17,18 @@ import { readEntry, parseKeys } from './panes.js';
  * as the director's and is held for an open prompt as a Slack reply is. With
  * no Slack to show it in, it does nothing. `director pause` in the channel
  * refuses every write until `director resume`.
+ *
+ * The owner has a key of their own, for Overlook, which acts for the owner
+ * through the service the director runs beside it, from what the owner does
+ * on its signed-in pages. With it: any session here may be typed into,
+ * pressed, stopped, handed to the director or taken back, and a session is
+ * started as `new <folder>` starts one from Slack, in the owner's own profile.
+ * Its writes are not held by `director pause`, need no Slack, and show in a
+ * session's thread as the owner's, from Overlook, when Slack is set up.
  */
 
 export const KEY_FILE = path.join(DATA_DIR, 'director.key');
+export const OWNER_KEY_FILE = path.join(DATA_DIR, 'owner.key');
 /**
  * The accounts it may start sessions on, if any: each a Claude subscription
  * of its own, never the owner's. `{ "accounts": { "<name>": { "env": file
@@ -41,22 +50,27 @@ const LAUNCH_GIVE_UP_MS = LAUNCH_S[1] > 0 ? LAUNCH_S[1] * 1000 : LAUNCH_WAIT_MS 
 
 const clip = (s, n) => { s = String(s ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
 
-/** The key, made the first time: 64 hex characters in a file only this user can read. */
-export function directorKey() {
+/** A key, made the first time: 64 hex characters in a file only this user can read. */
+function keyIn(file) {
   try {
-    const k = fs.readFileSync(KEY_FILE, 'utf8').trim();
+    const k = fs.readFileSync(file, 'utf8').trim();
     if (/^[0-9a-f]{64}$/.test(k)) {
-      if ((fs.statSync(KEY_FILE).mode & 0o077) !== 0) fs.chmodSync(KEY_FILE, 0o600);
+      if ((fs.statSync(file).mode & 0o077) !== 0) fs.chmodSync(file, 0o600);
       return k;
     }
   } catch { /* made below */ }
   ensureDataDir();
   const k = crypto.randomBytes(32).toString('hex');
-  const tmp = `${KEY_FILE}.${process.pid}.tmp`;
+  const tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, `${k}\n`, { mode: 0o600 });
-  fs.renameSync(tmp, KEY_FILE);
+  fs.renameSync(tmp, file);
   return k;
 }
+
+/** The director's key. */
+export const directorKey = () => keyIn(KEY_FILE);
+/** The owner's key, for Overlook: never the director's, and never handed to it. */
+export const ownerKey = () => keyIn(OWNER_KEY_FILE);
 
 const expand = (p) => path.resolve(String(p).replace(/^~(?=\/|$)/, HOME));
 const tilde = (p) => (p.startsWith(`${HOME}/`) ? `~${p.slice(HOME.length)}` : p);
@@ -462,8 +476,9 @@ export function startDirector({ hands, log = () => {} }) {
 
   /* --- acting ------------------------------------------------------------------ */
 
-  /** A write, if the director may make one now. */
-  async function write(id, fn) {
+  /** A write, if the director may make one now. The owner may always make one. */
+  async function write(id, fn, as = 'director') {
+    if (as === 'owner') return fn();
     if (paused()) throw new Refused(409, 'the owner paused the director from Slack (`director resume` there lets it carry on)');
     if (!bridge?.directorReady()) throw new Refused(409, 'Slack is not set up here, and nothing the director does may go unseen');
     if (!owns(id)) throw new Refused(403, 'not the director\'s session: it can write only to ones it started, or the owner handed it with `;director`');
@@ -531,6 +546,99 @@ export function startDirector({ hands, log = () => {} }) {
     return { id: s?.sessionId ?? null, tmux: r.tmux, cwd: r.dir, ...(s ? {} : { pending: 'not up yet: its id comes with the started event, or launch_failed says why not' }) };
   }
 
+  /* --- the owner, from Overlook ------------------------------------------------- */
+
+  // Panes the owner started from Overlook, until Claude is up in them: their first dialog is the owner's to answer.
+  const ownerLaunches = new Map();   // pane -> { pane, socket, tmux, cwd, at }
+  const OWNER_LAUNCH_KEEP_MS = 15 * 60_000;
+
+  /**
+   * Started as `new <folder>` starts one from Slack: the owner's own profile,
+   * the owner's session, its first message typed once it is up. Claude may
+   * ask something before it starts - to trust a new folder, say: that is
+   * answered, not given up on, as `asks`.
+   */
+  async function ownerLaunch(body) {
+    const cwd = str(body.cwd, 'cwd', 1024);
+    const name = body.name == null ? null : str(body.name, 'name', 40);
+    if (name && !/^[A-Za-z0-9_-]+$/.test(name)) throw new Refused(400, 'name: letters, digits, _ and - only');
+    const model = body.model == null ? null : str(body.model, 'model', 64);
+    if (model && !/^[A-Za-z0-9._[\]-]+$/.test(model)) throw new Refused(400, 'model: a model name, such as opus or claude-opus-5-5');
+    const prompt = body.prompt == null ? null : str(body.prompt, 'prompt', BODY_MAX);
+    const base = process.env.CLAUDE_TRACKER_LAUNCH || 'claude';
+    const command = body.skipPermissions ? `${base} --dangerously-skip-permissions` : base;
+    let r;
+    try { r = await hands.act({ op: 'launch', dir: cwd, name, model, prompt: prompt?.trim() ? prompt : null, command }); } catch (err) { throw new Refused(400, err.message); }
+    const l = { pane: r.pane, socket: r.socket, tmux: r.tmux, cwd: r.dir, at: Date.now() };
+    ownerLaunches.set(r.pane, l);
+    for (const [p, x] of ownerLaunches) if (Date.now() - x.at > OWNER_LAUNCH_KEEP_MS) ownerLaunches.delete(p);
+    const up = (all) => (all ?? []).find((s) => s.pane === r.pane && s.sessionId);
+    const end = Date.now() + LAUNCH_WAIT_MS;
+    while (Date.now() < end) {
+      hands.wake();
+      const s = up(hands.sessions());
+      if (s) { ownerLaunches.delete(r.pane); return { id: s.sessionId, tmux: r.tmux, cwd: r.dir, pane: r.pane }; }
+      // Its shell shows first, for a moment, before Claude: only looked at once Claude has had time to draw.
+      const since = Date.now() - l.at;
+      const x = since > 2500 ? await early(l).catch(() => null) : null;
+      if (x?.state === 'ended' && since > 10_000) { ownerLaunches.delete(r.pane); throw new Refused(409, x.why); }
+      if (x?.state === 'asking') return { id: null, tmux: r.tmux, cwd: r.dir, pane: r.pane, asks: { text: x.text, choices: x.choices } };
+      await new Promise((res) => setTimeout(res, 500));
+    }
+    return { id: null, tmux: r.tmux, cwd: r.dir, pane: r.pane, pending: 'not up yet: GET /launches/<pane> says how it is getting on' };
+  }
+
+  /** A pane the owner started, before Claude is up: up (with its id), starting, asking (what, and the choices), or ended. */
+  async function early(l) {
+    const s = (hands.sessions() ?? []).find((x) => x.pane === l.pane && x.sessionId);
+    if (s) return { state: 'up', id: s.sessionId };
+    let r;
+    try { r = await hands.act({ op: 'early', pane: l.pane, socket: l.socket, any: true }); } catch (err) {
+      return /gone/.test(err.message) ? { state: 'ended', why: 'its tmux session closed before Claude started' } : { state: 'starting' };
+    }
+    const text = r.screen.text.split('\n').slice(-24).join('\n').trim();
+    if (r.shell) return { state: 'ended', why: `Claude ended before it started: ${clip(text.split('\n').filter(Boolean).slice(-4).join(' / '), 400)}`, text };
+    if (r.screen.options?.length) return { state: 'asking', text, choices: r.screen.options.map((o, i) => ({ key: String(i + 1), label: o.label })) };
+    return { state: 'starting', text };
+  }
+
+  function launchOf(pane) {
+    const l = ownerLaunches.get(pane);
+    if (!l) throw new Refused(404, 'not a start of the owner\'s that is still coming up');
+    return l;
+  }
+
+  /** The owner answers a first dialog by its number. */
+  async function earlyChoice(l, n) {
+    const r = await hands.act({ op: 'early', pane: l.pane, socket: l.socket });
+    const o = r.screen.options?.[n - 1];
+    if (!o) throw new Refused(409, r.screen.options?.length ? `it offers ${r.screen.options.length} choices` : 'it is not asking anything now');
+    await hands.act({ op: 'early', pane: l.pane, socket: l.socket, keys: o.keys.map((k) => k.toLowerCase()) });
+    await new Promise((res) => setTimeout(res, 600));
+    return early(l);
+  }
+
+  /** What the owner types, presses or runs: through the bridge, so the thread shows it, or straight in when Slack is not set up. */
+  async function ownerType(id, text, what = 'typed') {
+    if (bridge?.directorReady()) return bridge.directorType(id, text, what, 'owner');
+    const r = await hands.act({ op: 'type', sessionId: id, text });
+    if (r.waiting) throw new Refused(409, `it is asking something (${r.waiting}): answer that first`);
+    return { sent: r.sent !== false, ...(r.cleared ? { cleared: r.cleared } : {}) };
+  }
+
+  async function ownerKeys(id, { keys = null, choice = null }) {
+    if (bridge?.directorReady()) return bridge.directorKeys(id, { keys, choice }, 'owner');
+    let pressed = keys;
+    if (choice) {
+      const opts = (await hands.act({ op: 'screen', sessionId: id })).screen?.options ?? [];
+      const o = opts[choice - 1];
+      if (!o) throw new Refused(409, opts.length ? `its prompt has ${opts.length} choices` : 'it is not asking anything now');
+      pressed = o.keys.map((k) => k.toLowerCase());
+    }
+    const r = await hands.act({ op: 'keys', sessionId: id, keys: pressed });
+    return { screen: r?.screen?.text ?? '' };
+  }
+
   /* --- the API ------------------------------------------------------------------ */
 
   const str = (v, what, max) => {
@@ -580,25 +688,38 @@ export function startDirector({ hands, log = () => {} }) {
     try { return text ? JSON.parse(text) : {}; } catch { throw new Refused(400, 'not JSON'); }
   }
 
-  /** Only from this machine, never from a browser, and only with the key. */
+  /** Only from this machine, never from a browser, and only with a key: which one says who is acting. */
   function allowed(req) {
     const ip = req.socket.remoteAddress ?? '';
     if (!/^(?:127\.|::1$|::ffff:127\.)/.test(ip)) throw new Refused(403, 'loopback only');
     if (req.headers.origin !== undefined) throw new Refused(403, 'not from a web page');
     const m = String(req.headers.authorization ?? '').match(/^Bearer\s+(\S+)$/i);
     const given = Buffer.from(m?.[1] ?? '');
-    const key = Buffer.from(directorKey());
-    if (given.length !== key.length || !crypto.timingSafeEqual(given, key)) throw new Refused(401, 'a key is needed: Authorization: Bearer <~/.claude/tracker/director.key>');
-    usedAt = Date.now();
+    const is = (k) => { const key = Buffer.from(k); return given.length === key.length && crypto.timingSafeEqual(given, key); };
+    if (is(directorKey())) { usedAt = Date.now(); return 'director'; }
+    if (is(ownerKey())) return 'owner';
+    throw new Refused(401, 'a key is needed: Authorization: Bearer <~/.claude/tracker/director.key>');
   }
 
   async function route(req, res, url) {
-    allowed(req);
+    const as = allowed(req);
+    const owner = as === 'owner';
     const parts = url.pathname.replace(/^\/api\/director\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
     const [a, id, op] = parts;
     const get = req.method === 'GET', postReq = req.method === 'POST';
     if (a === 'sessions' && !id && get) return { paused: paused(), sessions: await Promise.all((await list()).map(describe)) };
-    if (a === 'sessions' && !id && postReq) return launch(await body(req));
+    if (a === 'sessions' && !id && postReq) return owner ? ownerLaunch(await body(req)) : launch(await body(req));
+    if (a === 'launches') {
+      if (!owner) throw new Refused(403, 'the owner\'s starts are the owner\'s');
+      const l = launchOf(id);
+      if (get && !op) return early(l);
+      if (postReq && op === 'keys') {
+        const n = Number((await body(req)).choice);
+        if (!Number.isInteger(n) || n < 1 || n > 9) throw new Refused(400, 'choice: 1 to 9');
+        return earlyChoice(l, n);
+      }
+      throw new Refused(404, 'not found');
+    }
     if (a === 'sessions' && id && !op && get) return describe(await find(id));
     if (a === 'sessions' && id && op && parts.length === 3) {
       const s = await find(id);
@@ -618,18 +739,28 @@ export function startDirector({ hands, log = () => {} }) {
       if (postReq && op === 'type') {
         const b = await body(req);
         const text = str(b.text, 'text', BODY_MAX);
-        return write(id, () => bridge.directorType(id, text));
+        return owner ? ownerType(id, text) : write(id, () => bridge.directorType(id, text));
+      }
+      if (postReq && op === 'hand') {
+        if (!owner) throw new Refused(403, 'only the owner hands a session over');
+        const to = String((await body(req)).to ?? '');
+        if (to !== 'director' && to !== 'owner') throw new Refused(400, 'to: director or owner');
+        const changed = this_.hand(id, to === 'director');
+        if (changed && bridge?.directorReady()) {
+          bridge.directorNote(id, to === 'director' ? ':computer: *you, in Overlook* handed this session to the director' : ':computer: *you, in Overlook* took this session back from the director').catch(() => {});
+        }
+        return { owner: owns(id) ? 'director' : 'owner', changed };
       }
       if (postReq && op === 'keys') {
         const b = await body(req);
         if (b.choice != null) {
           const n = Number(b.choice);
           if (!Number.isInteger(n) || n < 1 || n > 9) throw new Refused(400, 'choice: 1 to 9');
-          return write(id, () => bridge.directorKeys(id, { choice: n }));
+          return owner ? ownerKeys(id, { choice: n }) : write(id, () => bridge.directorKeys(id, { choice: n }));
         }
         if (!Array.isArray(b.keys) || !b.keys.length || b.keys.length > 20 || b.keys.some((k) => typeof k !== 'string')) throw new Refused(400, 'keys: a list of key names, such as ["2"] or ["down", "enter"]');
         try { parseKeys(b.keys); } catch (err) { throw new Refused(400, err.message); }
-        return write(id, () => bridge.directorKeys(id, { keys: b.keys }));
+        return owner ? ownerKeys(id, { keys: b.keys }) : write(id, () => bridge.directorKeys(id, { keys: b.keys }));
       }
       if (postReq && op === 'command') {
         const b = await body(req);
@@ -639,20 +770,22 @@ export function startDirector({ hands, log = () => {} }) {
         if (name === 'model' && !/^[A-Za-z0-9._[\]-]{1,64}$/.test(arg)) throw new Refused(400, 'model needs arg: a model name, such as opus');
         if (name !== 'model' && name !== 'compact' && arg) throw new Refused(400, `${name} takes no arg`);
         if (arg.length > 2000) throw new Refused(400, 'arg: too long');
-        return write(id, () => bridge.directorType(id, `/${name}${arg ? ` ${arg}` : ''}`, 'ran'));
+        const typed = `/${name}${arg ? ` ${arg}` : ''}`;
+        return owner ? ownerType(id, typed, 'ran') : write(id, () => bridge.directorType(id, typed, 'ran'));
       }
       if (postReq && op === 'stop') {
         return write(id, async () => {
           // Said before typing: Claude can have exited before this hears back.
           const v = seen.get(id);
           if (v) v.stopping = true;
-          try { return await bridge.directorType(id, '/exit', 'stopped it with'); } catch (err) {
+          try { return await (owner ? ownerType(id, '/exit', 'stopped it with') : bridge.directorType(id, '/exit', 'stopped it with')); } catch (err) {
             if (v) v.stopping = false;
             throw err;
           }
-        });
+        }, as);
       }
     }
+    if (owner && (a === 'events' || a === 'thread')) throw new Refused(403, 'the director\'s own');
     if (a === 'events' && !id && get) {
       const after = Math.max(0, Number(url.searchParams.get('after') ?? 0) || 0);
       const wait = Math.min(25, Math.max(0, Number(url.searchParams.get('wait') ?? 0) || 0));
@@ -678,7 +811,7 @@ export function startDirector({ hands, log = () => {} }) {
     throw new Refused(404, 'not found');
   }
 
-  return {
+  const this_ = {
     /** Answer a request under /api/director/. */
     handle(req, res, url, sendJson) {
       route(req, res, url).then((r) => sendJson(res, r), (err) => {
@@ -709,4 +842,5 @@ export function startDirector({ hands, log = () => {} }) {
     owner(kind, detail, from = null) { emit(null, kind, detail, from); },
     stop() { clearInterval(watch); clearInterval(pruner); for (const w of waiters) w(); },
   };
+  return this_;
 }

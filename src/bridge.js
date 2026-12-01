@@ -1094,14 +1094,24 @@ export function startBridge({ info = () => null, usage = () => '', here = 'this 
     return x;
   }
 
+  /**
+   * Who acts through the director's way in: the director itself, or the owner
+   * from Overlook with the owner's key. Each is shown in the thread as itself.
+   */
+  const ACTORS = {
+    director: { name: 'the director', emoji: ':robot_face:', via: 'the director' },
+    owner: { name: 'you, in Overlook', emoji: ':computer:', via: 'Overlook' },
+  };
+
   /** What the director types: shown in the thread as its own, then typed - or held for an open prompt - as a reply is. */
-  async function directorType(id, text, what = 'typed') {
+  async function directorType(id, text, what = 'typed', as = 'director') {
+    const who = ACTORS[as];
     const x = await directorSession(id);
     const typed = what === 'typed';
-    const r = await post(x.thread.channel, x.thread.ts, `the director ${what}${typed ? ':' : ''} ${clip(text, 150)}`, {
-      blocks: [context(`:robot_face: *the director* ${what}${typed ? ':' : ` \`${escape(text)}\``}`), ...(typed ? sections(text).slice(0, 30) : [])],
+    const r = await post(x.thread.channel, x.thread.ts, `${who.name} ${what}${typed ? ':' : ''} ${clip(text, 150)}`, {
+      blocks: [context(`${who.emoji} *${who.name}* ${what}${typed ? ':' : ` \`${escape(text)}\``}`), ...(typed ? sections(text).slice(0, 30) : [])],
     }, 0);
-    const from = { channel: r.channel, ts: r.ts, via: 'the director' };
+    const from = { channel: r.channel, ts: r.ts, via: who.via };
     try {
       if (x.s.controllable && (x.s.status === 'waiting' || x.held.length)) { await hold(x, { typed: text, files: [], from }); return { held: true }; }
       // Typed while it works, it waits for the turn to end - or is handed to it mid-turn.
@@ -1118,7 +1128,8 @@ export function startBridge({ info = () => null, usage = () => '', here = 'this 
   }
 
   /** Keys the director presses: a choice on its prompt, by number, or keys by name. */
-  async function directorKeys(id, { keys = null, choice = null }) {
+  async function directorKeys(id, { keys = null, choice = null }, as = 'director') {
+    const who = ACTORS[as];
     const x = await directorSession(id);
     // One digit on an open prompt picks that choice: said by its name.
     if (!choice && keys.length === 1 && /^[1-9]$/.test(keys[0]) && x.s.status === 'waiting') choice = Number(keys[0]);
@@ -1135,10 +1146,10 @@ export function startBridge({ info = () => null, usage = () => '', here = 'this 
       isChoice = x.s.status === 'waiting' && keys.length === 1 && /^esc(ape)?$/i.test(keys[0]);
       label = isChoice ? 'Esc' : `keys ${keys.join(' ')}`;
     }
-    await post(x.thread.channel, x.thread.ts, `the director ${isChoice ? 'chose' : 'pressed'} ${label}`, {
-      blocks: [context(`:robot_face: *the director* ${isChoice ? `chose *${escape(label)}*` : `pressed \`${escape(pressed.join(' '))}\``}`)],
+    await post(x.thread.channel, x.thread.ts, `${who.name} ${isChoice ? 'chose' : 'pressed'} ${label}`, {
+      blocks: [context(`${who.emoji} *${who.name}* ${isChoice ? `chose *${escape(label)}*` : `pressed \`${escape(pressed.join(' '))}\``}`)],
     }, 0);
-    const r = await press(x, pressed, label, null, isChoice, 'the director');
+    const r = await press(x, pressed, label, null, isChoice, who.name);
     return { screen: r?.screen?.text ?? '' };
   }
 
