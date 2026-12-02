@@ -338,6 +338,15 @@ How it works:
   or offline catches up when it reconnects.
 - **The tracker must be running on both.** `sync serve` hands the connection to
   it; if it is not running, `sync add` says so.
+- **Your sessions on every machine, from one.** A dashboard using your own key
+  on one machine, such as Overlook's Sessions, lists the sessions running on the
+  machines it syncs with beside its own, and can show, type into, press keys in,
+  stop and start them (see "Your own key" below). The tracker on that machine
+  does each of these there, asked over this connection: its own folders, its own
+  Claude Code profile, its own tmux. A machine that isn't connected, or whose
+  tracker is from before this, is left out of the list and named in a refusal
+  until it is back or updated - `git pull` in its claude-tracker, then
+  `claude-tracker service install` there. `slack off` on it stops only Slack.
 
 `claude-tracker sync` shows each peer's state and the last error, if any;
 `sync remove me@devbox` stops connecting (the history already copied stays);
@@ -579,7 +588,9 @@ from there.
     has exited, however it ended, unless someone has it open. If it ended
     without the director stopping it, its last lines go in its `exited` event
     and its Slack thread.
-  - `GET /sessions/:id/screen` returns the terminal.
+  - `GET /sessions/:id/screen` returns the terminal as `text`, with any choices
+    on it. `?ansi=1` adds `ansi`: the screen as drawn, colours and every row
+    kept, for a console to render.
   - `GET /sessions/:id/turns?after=n` returns its turns, numbered from the start
     of its transcript: what was asked, what it did and what it answered. A turn
     that Claude Code ended with an error of its own, such as a usage limit or an
@@ -637,6 +648,30 @@ director's service. Never give it to the director itself. A request with it:
 - hands a session to the director or takes it back:
   `POST /sessions/:id/hand` `{ to: "director" | "owner" }`, as `;director` and
   `;mine` do in its thread;
+- types at a session's keyboard: `POST /sessions/:id/input`
+  `{ seq: [{ text: "abc" }, { keys: ["bspace", "enter"] }] }`. Text goes in as
+  it is, printable characters only, and keys by name, never Ctrl-C: at most 50
+  items and 4,000 characters, in order, with no wait between them. It answers
+  `{ ok: true }` at once. Nothing is posted to Slack or held for an open prompt,
+  just as at the keyboard; what it submits shows in the thread as typed at the
+  terminal. A session it can't type into is refused;
+- reaches the machines this one syncs with (see "Syncing machines"):
+  - `GET /sessions` also lists their sessions, and every session says where it
+    runs: `machine: { id, name, here }`. Another machine's is always yours
+    (`owner: "owner"`), with its thread when that thread is in the Slack here.
+    `machines` lists each machine, whether it is connected (`online`) and
+    whether its tracker can answer (`ready`);
+  - a session there is read (`/screen`, `/turns`) and driven (`/input`,
+    `/type`, `/keys`, `/command`, `/stop`) by its id, as one here is. With Slack
+    here, what you type, press or run goes through its thread, as a reply there
+    would; without, the tracker there does it as your key does here. It can't be
+    handed to the director here (409);
+  - `POST /sessions` with `machine` (a synced machine's name or id) starts the
+    session there, from that machine's own profile and folders. The answer is as
+    here, plus `machine`, and its `pane` names the machine:
+    `/launches/:pane` answers for it as for one here;
+  - one that isn't connected, or whose tracker is too old, is refused with a
+    409 naming it, and its sessions aren't listed until it is back;
 - can't read the director's events or post in its thread.
 
 ### Exporting accounts
@@ -1006,7 +1041,7 @@ in a file only you can read.
 ## Development
 
 ```sh
-node --test                     # unit tests, two trackers syncing, and sessions driven from Slack and the director API, end to end
+node --test                     # unit tests, two trackers syncing, and sessions driven from Slack and the director API - here and on a synced machine - end to end
 CT_TEST_SSH=ssh CT_TEST_HOST=me@localhost node --test test/sync.test.js   # the same, over real ssh
 python3 bench/run_load.py   # end-to-end realtime test (needs Chrome)
 ```
@@ -1035,7 +1070,7 @@ depend on your own usage history.
 | `src/panes.js` | the sessions in tmux panes: what each says, and typing into it safely |
 | `src/slack.js` | Slack's Web API and Socket Mode, and Markdown as Slack shows it |
 | `src/bridge.js` | a thread per session in Slack, and replies typed back in |
-| `src/director.js` | the local API a service drives sessions through, and the events it hears |
+| `src/director.js` | the local API a service drives sessions through, the events it hears, and your key's reach to synced machines |
 | `src/signin.js` | a profile's sign-in, read and moved the way Claude Code keeps it |
 | `src/billing.js` | projects the subscription cycle from its start date |
 | `src/api.js` | aggregation for both dashboards |

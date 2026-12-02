@@ -25,6 +25,12 @@ import { readEntry, parseKeys } from './panes.js';
  * started as `new <folder>` starts one from Slack, in the owner's own profile.
  * Its writes are not held by `director pause`, need no Slack, and show in a
  * session's thread as the owner's, from Overlook, when Slack is set up.
+ *
+ * The owner's key also reaches the machines this one syncs with: their
+ * sessions are listed beside these, and shown, typed into and started there by
+ * the director on that machine, asked over the sync link (`console` below).
+ * One whose thread comes through the Slack here is typed into through it, as a
+ * reply in that thread is.
  */
 
 export const KEY_FILE = path.join(DATA_DIR, 'director.key');
@@ -43,6 +49,12 @@ const CONTEXT_AT = [70, 85];      // percent of the way to auto-compact, each sa
 // How often idle stretches and context use are looked at: each look works out every session's account and context.
 const WATCH_MS = Math.min(30_000, Math.max(1000, (Math.min(...IDLE_AT) * 60_000) / 4));
 const BODY_MAX = 256 * 1024;
+// What the owner types at a keyboard in one go.
+const INPUT_ITEMS = 50, INPUT_CHARS = 4000;
+// How long a synced machine has to list its sessions, before the list goes without them.
+const LIST_MS = 6000;
+// How long a session listed on a synced machine is remembered as there, so what is done to it goes straight there.
+const ELSEWHERE_KEEP_MS = 24 * 3600e3;
 // Seconds a start waits for Claude to come up, and after which one still not up is given up (a test says sooner).
 const LAUNCH_S = (process.env.CLAUDE_TRACKER_DIRECTOR_LAUNCH_S || '30,600').split(',').map(Number);
 const LAUNCH_WAIT_MS = (LAUNCH_S[0] > 0 ? LAUNCH_S[0] : 30) * 1000;
@@ -120,7 +132,7 @@ export function startDirector({ hands, log = () => {} }) {
     move: d.prepare('UPDATE OR REPLACE director_sessions SET session_id = ? WHERE session_id = ?'),
   };
   let bridge = null;
-  let usedAt = 0;
+  let wantedAt = 0;   // last asked for anything, by a key or a synced machine: the sessions here are followed for 10 minutes after
   const waiters = new Set();
   const taken = new Map();   // seq -> the Slack message it came from, marked once the director has it
 
@@ -650,13 +662,205 @@ export function startDirector({ hands, log = () => {} }) {
     return { screen: r?.screen?.text ?? '' };
   }
 
-  /* --- the API ------------------------------------------------------------------ */
+  /* --- what is done to a session, by either key, and for a synced machine --------- */
 
   const str = (v, what, max) => {
     if (typeof v !== 'string' || !v.trim()) throw new Refused(400, `${what}: a string is needed`);
     if (v.length > max) throw new Refused(400, `${what}: too long`);
     return v;
   };
+  const choiceOf = (v) => {
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 1 || n > 9) throw new Refused(400, 'choice: 1 to 9');
+    return n;
+  };
+  const whole = (v, min, max, dflt) => Math.min(max, Math.max(min, Math.trunc(Number(v ?? dflt)) || dflt));
+  const choicesOf = (screen) => (screen?.options ?? []).map((o, i) => ({ key: String(i + 1), label: o.label }));
+
+  /** Keys to press: a choice on the prompt open now, by number, or keys by name. Never Ctrl-C. */
+  function keysOf(b) {
+    if (b.choice != null) return { choice: choiceOf(b.choice) };
+    if (!Array.isArray(b.keys) || !b.keys.length || b.keys.length > 20 || b.keys.some((k) => typeof k !== 'string')) throw new Refused(400, 'keys: a list of key names, such as ["2"] or ["down", "enter"]');
+    try { parseKeys(b.keys); } catch (err) { throw new Refused(400, err.message); }
+    return { keys: b.keys };
+  }
+
+  /** A slash command, as typed. */
+  function commandOf(b) {
+    const name = String(b.name ?? '');
+    if (!['compact', 'clear', 'model'].includes(name)) throw new Refused(400, 'name: compact, clear or model');
+    const arg = b.arg == null ? '' : String(b.arg).trim();
+    if (name === 'model' && !/^[A-Za-z0-9._[\]-]{1,64}$/.test(arg)) throw new Refused(400, 'model needs arg: a model name, such as opus');
+    if (name !== 'model' && name !== 'compact' && arg) throw new Refused(400, `${name} takes no arg`);
+    if (arg.length > 2000) throw new Refused(400, 'arg: too long');
+    return `/${name}${arg ? ` ${arg}` : ''}`;
+  }
+
+  /**
+   * What the owner types at a session's keyboard, in order: text as it is,
+   * printable characters only (Enter, Tab and the like are keys), and keys by
+   * name. Never Ctrl-C.
+   */
+  function inputSeq(seq) {
+    if (!Array.isArray(seq) || !seq.length) throw new Refused(400, 'seq: a list of { text } and { keys }');
+    if (seq.length > INPUT_ITEMS) throw new Refused(400, `seq: at most ${INPUT_ITEMS} items`);
+    let chars = 0;
+    const out = seq.map((item, i) => {
+      const fields = item && typeof item === 'object' && !Array.isArray(item) ? Object.keys(item) : [];
+      if (fields.length === 1 && fields[0] === 'text') {
+        if (typeof item.text !== 'string' || !item.text) throw new Refused(400, `seq[${i}].text: some text`);
+        if (/[\p{Cc}\u2028\u2029]/u.test(item.text)) throw new Refused(400, `seq[${i}].text: printable characters only - Enter, Tab and Backspace are keys`);
+        chars += item.text.length;
+        return { text: item.text };
+      }
+      if (fields.length === 1 && fields[0] === 'keys') {
+        if (!Array.isArray(item.keys) || !item.keys.length || item.keys.some((k) => typeof k !== 'string')) throw new Refused(400, `seq[${i}].keys: a list of key names`);
+        try { parseKeys(item.keys); } catch (err) { throw new Refused(400, `seq[${i}].keys: ${err.message}`); }
+        chars += item.keys.join('').length;
+        return { keys: [...item.keys] };
+      }
+      throw new Refused(400, `seq[${i}]: { text } or { keys }`);
+    });
+    if (chars > INPUT_CHARS) throw new Refused(400, `seq: at most ${INPUT_CHARS} characters in all`);
+    return out;
+  }
+
+  async function screenOf(s, ansi) {
+    const r = await hands.act({ op: 'screen', sessionId: s.sessionId, ...(ansi ? { ansi: true } : {}) });
+    return { text: r.screen.text, ...(ansi ? { ansi: r.screen.ansi ?? null } : {}), choices: choicesOf(r.screen) };
+  }
+
+  function turnsOf(s, after, limit) {
+    const t = turnIndex(s.sessionId);
+    const turns = t ? readTurns(t, after, limit) : [];
+    // The newest turn is done once the session has stopped working on it.
+    for (const turn of turns) turn.done = turn.n < t.starts.length || (s.status !== 'busy' && s.status !== 'waiting');
+    return { turns, next: turns.at(-1)?.n ?? after };
+  }
+
+  /** Typed at its keyboard: nothing posted, nothing held for a prompt, nothing waited for. */
+  async function inputTo(s, seq) {
+    if (!s.controllable) throw new Refused(409, `can't type into it: ${s.why ?? 'it is not in a terminal'}`);
+    await hands.act({ op: 'input', sessionId: s.sessionId, seq });
+    return { ok: true };
+  }
+
+  function stopAs(id, as) {
+    return write(id, async () => {
+      // Said before typing: Claude can have exited before this hears back.
+      const v = seen.get(id);
+      if (v) v.stopping = true;
+      try { return await (as === 'owner' ? ownerType(id, '/exit', 'stopped it with') : bridge.directorType(id, '/exit', 'stopped it with')); } catch (err) {
+        if (v) v.stopping = false;
+        throw err;
+      }
+    }, as);
+  }
+
+  /* --- the owner's other machines ------------------------------------------------- */
+
+  const elsewhere = new Map();   // session id -> { machine, at }: the synced machine it was last listed on
+  const here = () => ({ ...hands.here(), here: true });
+  const there = (p) => ({ id: p.id, name: p.name, here: false });
+
+  /** Ask a synced machine's director, for the owner; its refusal keeps its status. */
+  async function peerCall(p, op, ms = 30_000) {
+    try { return await hands.remote(p.id, op, ms); } catch (err) {
+      throw new Refused(Number.isInteger(err.status) ? err.status : 409, err.message);
+    }
+  }
+
+  /** A synced machine's sessions as the owner sees them here: the owner's, with their thread when it is here, and where they run. */
+  function fromPeer(p, list, full) {
+    const now = Date.now();
+    for (const [id, w] of elsewhere) if ((full && w.machine === p.id) || now - w.at > ELSEWHERE_KEEP_MS) elsewhere.delete(id);
+    return (Array.isArray(list) ? list : []).filter((s) => typeof s?.id === 'string').map((s) => {
+      elsewhere.set(s.id, { machine: p.id, at: now });
+      return { ...s, owner: 'owner', thread: bridge?.threadOf(s.id, p.id) ?? null, machine: there(p) };
+    });
+  }
+
+  /** The sessions of every synced machine that answers; one that can't be reached, or is too old to say, isn't listed. */
+  async function remoteSessions() {
+    const lists = await Promise.all(hands.peers().filter((p) => p.ready).map((p) => peerCall(p, { ask: 'sessions' }, LIST_MS).then((l) => fromPeer(p, l, true), () => [])));
+    return lists.flat();
+  }
+
+  const machinesNow = () => [
+    { ...here(), online: true, ready: true },
+    ...hands.peers().map((p) => ({ ...there(p), online: p.online, ready: p.ready })),
+  ];
+
+  /** The synced machine a start names, by name or id: null for this one. */
+  function machineOf(v) {
+    if (typeof v !== 'string' || !v.trim()) throw new Refused(400, 'machine: a synced machine\'s name or id');
+    const w = v.trim();
+    const me = hands.here();
+    if (w === me.id || w.toLowerCase() === me.name.toLowerCase()) return null;
+    const all = hands.peers();
+    const p = all.find((x) => x.id === w) ?? all.find((x) => x.name.toLowerCase() === w.toLowerCase());
+    if (!p) throw new Refused(400, `machine: none is called ${clip(w, 64)} - there is ${[me.name, ...all.map((x) => x.name)].join(', ')}`);
+    return p;
+  }
+
+  /**
+   * Where a session runs: here ({ s }), or - for the owner - on a synced
+   * machine ({ p }), the one it was last listed on, or failing that wherever
+   * it is found now. What is then done to it there is refused, naming that
+   * machine, if it can't be reached.
+   */
+  async function locate(id, owner) {
+    const s = (await list()).find((x) => x.sessionId === id);
+    if (s) return { s };
+    if (!owner) throw new Refused(404, 'no such session running here');
+    const all = hands.peers();
+    const p = all.find((x) => x.id === elsewhere.get(id)?.machine);
+    if (p) return { p };
+    for (const q of all.filter((x) => x.ready)) {
+      try { if (fromPeer(q, await peerCall(q, { ask: 'sessions', id }, LIST_MS), false).length) return { p: q }; } catch { /* not there, or not now */ }
+    }
+    throw new Refused(404, 'no such session running here, or on a synced machine that answers');
+  }
+
+  /** What the owner types or runs in a session: here, through the thread it has here, or by the director on its machine. */
+  function ownerTypeAt(at, id, text, how = 'typed') {
+    if (!at.p) return ownerType(id, text, how);
+    if (bridge?.carries(id, at.p.id)) return bridge.directorType(id, text, how, 'owner', at.p.id);
+    return peerCall(at.p, { ask: 'type', id, text, how });
+  }
+
+  function ownerKeysAt(at, id, k) {
+    if (!at.p) return ownerKeys(id, k);
+    if (bridge?.carries(id, at.p.id)) return bridge.directorKeys(id, k, 'owner', at.p.id);
+    return peerCall(at.p, { ask: 'keys', id, ...k });
+  }
+
+  /**
+   * A synced machine asking, for the owner at the console there: answered as
+   * the owner's key is answered here, for this machine's sessions only - it
+   * never asks on, to a machine of its own.
+   */
+  async function forPeer(op) {
+    wantedAt = Date.now();
+    const on = `on ${hands.here().name}`;
+    const id = typeof op.id === 'string' ? op.id : '';
+    switch (op.ask) {
+      case 'sessions': return Promise.all((await list()).filter((x) => !op.id || x.sessionId === op.id).map(describe));
+      case 'screen': return screenOf(await find(id, on), !!op.ansi);
+      case 'turns': return turnsOf(await find(id, on), whole(op.after, 0, Number.MAX_SAFE_INTEGER, 0), whole(op.limit, 1, 100, 20));
+      case 'input': return inputTo(await find(id, on), inputSeq(op.seq));
+      case 'type': await find(id, on); return ownerType(id, str(op.text, 'text', BODY_MAX), ['ran', 'stopped it with'].includes(op.how) ? op.how : 'typed');
+      case 'keys': await find(id, on); return ownerKeys(id, keysOf(op));
+      case 'stop': await find(id, on); return stopAs(id, 'owner');
+      // Its own sessions looked at first: a start goes on the tmux server they use.
+      case 'launch': await list(); return { ...(await ownerLaunch(op.body ?? {})), machine: here() };
+      case 'launch-state': { const l = launchOf(String(op.pane)); return { ...(await settled(l, await early(l))), machine: here() }; }
+      case 'launch-keys': return { ...(await earlyChoice(launchOf(String(op.pane)), choiceOf(op.choice))), machine: here() };
+      default: throw new Refused(400, `${clip(op.ask, 40)}: not something this tracker answers`);
+    }
+  }
+
+  /* --- the API ------------------------------------------------------------------ */
 
   async function list() {
     hands.wake();
@@ -665,9 +869,9 @@ export function startDirector({ hands, log = () => {} }) {
     return (all ?? []).filter((s) => s.pane);
   }
 
-  async function find(id) {
+  async function find(id, where = 'here') {
     const s = (await list()).find((x) => x.sessionId === id);
-    if (!s) throw new Refused(404, 'no such session running here');
+    if (!s) throw new Refused(404, `no such session running ${where}`);
     return s;
   }
 
@@ -684,6 +888,7 @@ export function startDirector({ hands, log = () => {} }) {
       owner: owns(s.sessionId) ? 'director' : 'owner',
       thread: bridge?.threadOf(s.sessionId) ?? null,
       controllable: !!s.controllable,
+      machine: here(),
     };
   }
 
@@ -707,8 +912,8 @@ export function startDirector({ hands, log = () => {} }) {
     const m = String(req.headers.authorization ?? '').match(/^Bearer\s+(\S+)$/i);
     const given = Buffer.from(m?.[1] ?? '');
     const is = (k) => { const key = Buffer.from(k); return given.length === key.length && crypto.timingSafeEqual(given, key); };
-    if (is(directorKey())) { usedAt = Date.now(); return 'director'; }
-    if (is(ownerKey())) return 'owner';
+    if (is(directorKey())) { wantedAt = Date.now(); return 'director'; }
+    if (is(ownerKey())) { wantedAt = Date.now(); return 'owner'; }
     throw new Refused(401, 'a key is needed: Authorization: Bearer <~/.claude/tracker/director.key>');
   }
 
@@ -718,42 +923,72 @@ export function startDirector({ hands, log = () => {} }) {
     const parts = url.pathname.replace(/^\/api\/director\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
     const [a, id, op] = parts;
     const get = req.method === 'GET', postReq = req.method === 'POST';
-    if (a === 'sessions' && !id && get) return { paused: paused(), sessions: await Promise.all((await list()).map(describe)) };
-    if (a === 'sessions' && !id && postReq) return owner ? ownerLaunch(await body(req)) : launch(await body(req));
+    if (a === 'sessions' && !id && get) {
+      const [sessions, others] = await Promise.all([list().then((l) => Promise.all(l.map(describe))), owner ? remoteSessions() : null]);
+      if (!owner) return { paused: paused(), sessions };
+      return { paused: paused(), sessions: [...sessions, ...others], machines: machinesNow() };
+    }
+    if (a === 'sessions' && !id && postReq) {
+      const b = await body(req);
+      const p = b.machine == null ? null : machineOf(b.machine);
+      if (!owner) {
+        if (p) throw new Refused(403, 'the director works only on this machine\'s sessions');
+        return launch(b);
+      }
+      if (!p) return { ...(await ownerLaunch(b)), machine: here() };
+      const { machine: _, ...rest } = b;
+      const r = await peerCall(p, { ask: 'launch', body: rest }, LAUNCH_WAIT_MS + 30_000);
+      // A pane is one tmux server's: named with its machine, so no two machines' starts share a name.
+      return { ...r, pane: `${p.id}/${r.pane}`, machine: there(p) };
+    }
     if (a === 'launches') {
       if (!owner) throw new Refused(403, 'the owner\'s starts are the owner\'s');
-      const l = launchOf(id);
-      if (get && !op) return settled(l, await early(l));
+      const m = String(id ?? '').match(/^([0-9a-f]{6,32})\/(%\d+)$/);
+      const p = m && hands.peers().find((x) => x.id === m[1]);
+      if (m && !p) throw new Refused(404, 'not a start of the owner\'s that is still coming up');
+      if (get && !op) {
+        if (p) return { ...(await peerCall(p, { ask: 'launch-state', pane: m[2] })), machine: there(p) };
+        const l = launchOf(id);
+        return { ...(await settled(l, await early(l))), machine: here() };
+      }
       if (postReq && op === 'keys') {
-        const n = Number((await body(req)).choice);
-        if (!Number.isInteger(n) || n < 1 || n > 9) throw new Refused(400, 'choice: 1 to 9');
-        return earlyChoice(l, n);
+        const n = choiceOf((await body(req)).choice);
+        if (p) return { ...(await peerCall(p, { ask: 'launch-keys', pane: m[2], choice: n })), machine: there(p) };
+        return { ...(await earlyChoice(launchOf(id), n)), machine: here() };
       }
       throw new Refused(404, 'not found');
     }
-    if (a === 'sessions' && id && !op && get) return describe(await find(id));
+    if (a === 'sessions' && id && !op && get) {
+      const at = await locate(id, owner);
+      if (at.s) return describe(at.s);
+      const [d] = fromPeer(at.p, await peerCall(at.p, { ask: 'sessions', id }, LIST_MS), false);
+      if (!d) { elsewhere.delete(id); throw new Refused(404, `no such session running on ${at.p.name}`); }
+      return d;
+    }
     if (a === 'sessions' && id && op && parts.length === 3) {
-      const s = await find(id);
+      if (op === 'input' && !owner) throw new Refused(403, 'only the owner types at its keyboard');
+      if (op === 'hand' && !owner) throw new Refused(403, 'only the owner hands a session over');
+      const at = await locate(id, owner);
+      const s = at.s;
       if (get && op === 'screen') {
-        const r = await hands.act({ op: 'screen', sessionId: id });
-        return { text: r.screen.text, choices: (r.screen.options ?? []).map((o, i) => ({ key: String(i + 1), label: o.label })) };
+        const ansi = ['1', 'true'].includes(url.searchParams.get('ansi') ?? '');
+        return s ? screenOf(s, ansi) : peerCall(at.p, { ask: 'screen', id, ansi });
       }
       if (get && op === 'turns') {
-        const after = Math.max(0, Number(url.searchParams.get('after') ?? 0) || 0);
-        const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') ?? 20) || 20));
-        const t = turnIndex(id);
-        const turns = t ? readTurns(t, after, limit) : [];
-        // The newest turn is done once the session has stopped working on it.
-        for (const turn of turns) turn.done = turn.n < t.starts.length || (s.status !== 'busy' && s.status !== 'waiting');
-        return { turns, next: turns.at(-1)?.n ?? after };
+        const after = whole(url.searchParams.get('after'), 0, Number.MAX_SAFE_INTEGER, 0);
+        const limit = whole(url.searchParams.get('limit'), 1, 100, 20);
+        return s ? turnsOf(s, after, limit) : peerCall(at.p, { ask: 'turns', id, after, limit });
+      }
+      if (postReq && op === 'input') {
+        const seq = inputSeq((await body(req)).seq);
+        return s ? inputTo(s, seq) : peerCall(at.p, { ask: 'input', id, seq });
       }
       if (postReq && op === 'type') {
-        const b = await body(req);
-        const text = str(b.text, 'text', BODY_MAX);
-        return owner ? ownerType(id, text) : write(id, () => bridge.directorType(id, text));
+        const text = str((await body(req)).text, 'text', BODY_MAX);
+        return owner ? ownerTypeAt(at, id, text) : write(id, () => bridge.directorType(id, text));
       }
       if (postReq && op === 'hand') {
-        if (!owner) throw new Refused(403, 'only the owner hands a session over');
+        if (at.p) throw new Refused(409, 'the director works only on this machine\'s sessions');
         const to = String((await body(req)).to ?? '');
         if (to !== 'director' && to !== 'owner') throw new Refused(400, 'to: director or owner');
         const changed = this_.hand(id, to === 'director');
@@ -763,37 +998,17 @@ export function startDirector({ hands, log = () => {} }) {
         return { owner: owns(id) ? 'director' : 'owner', changed };
       }
       if (postReq && op === 'keys') {
-        const b = await body(req);
-        if (b.choice != null) {
-          const n = Number(b.choice);
-          if (!Number.isInteger(n) || n < 1 || n > 9) throw new Refused(400, 'choice: 1 to 9');
-          return owner ? ownerKeys(id, { choice: n }) : write(id, () => bridge.directorKeys(id, { choice: n }));
-        }
-        if (!Array.isArray(b.keys) || !b.keys.length || b.keys.length > 20 || b.keys.some((k) => typeof k !== 'string')) throw new Refused(400, 'keys: a list of key names, such as ["2"] or ["down", "enter"]');
-        try { parseKeys(b.keys); } catch (err) { throw new Refused(400, err.message); }
-        return owner ? ownerKeys(id, { keys: b.keys }) : write(id, () => bridge.directorKeys(id, { keys: b.keys }));
+        const k = keysOf(await body(req));
+        return owner ? ownerKeysAt(at, id, k) : write(id, () => bridge.directorKeys(id, k));
       }
       if (postReq && op === 'command') {
-        const b = await body(req);
-        const name = String(b.name ?? '');
-        if (!['compact', 'clear', 'model'].includes(name)) throw new Refused(400, 'name: compact, clear or model');
-        const arg = b.arg == null ? '' : String(b.arg).trim();
-        if (name === 'model' && !/^[A-Za-z0-9._[\]-]{1,64}$/.test(arg)) throw new Refused(400, 'model needs arg: a model name, such as opus');
-        if (name !== 'model' && name !== 'compact' && arg) throw new Refused(400, `${name} takes no arg`);
-        if (arg.length > 2000) throw new Refused(400, 'arg: too long');
-        const typed = `/${name}${arg ? ` ${arg}` : ''}`;
-        return owner ? ownerType(id, typed, 'ran') : write(id, () => bridge.directorType(id, typed, 'ran'));
+        const typed = commandOf(await body(req));
+        return owner ? ownerTypeAt(at, id, typed, 'ran') : write(id, () => bridge.directorType(id, typed, 'ran'));
       }
       if (postReq && op === 'stop') {
-        return write(id, async () => {
-          // Said before typing: Claude can have exited before this hears back.
-          const v = seen.get(id);
-          if (v) v.stopping = true;
-          try { return await (owner ? ownerType(id, '/exit', 'stopped it with') : bridge.directorType(id, '/exit', 'stopped it with')); } catch (err) {
-            if (v) v.stopping = false;
-            throw err;
-          }
-        }, as);
+        if (!at.p) return stopAs(id, as);
+        if (bridge?.carries(id, at.p.id)) return bridge.directorType(id, '/exit', 'stopped it with', 'owner', at.p.id);
+        return peerCall(at.p, { ask: 'stop', id });
       }
     }
     if (owner && (a === 'events' || a === 'thread')) throw new Refused(403, 'the director\'s own');
@@ -831,8 +1046,10 @@ export function startDirector({ hands, log = () => {} }) {
       });
     },
     attach(b) { bridge = b; },
+    /** A synced machine's request, over the sync link, for the owner at the console there. */
+    console: forPeer,
     /** Worth following the sessions here for: it has asked lately, or has sessions of its own. */
-    wanted: () => Date.now() - usedAt < 10 * 60_000 || !!q.owned.all().length,
+    wanted: () => Date.now() - wantedAt < 10 * 60_000 || !!q.owned.all().length,
     sessions,
     items,
     owns,

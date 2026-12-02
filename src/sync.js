@@ -23,16 +23,23 @@ import {
  *
  * The protocol is JSON, one message per line, the same from either end:
  *
- *   hello  who I am, my epoch, and where each of my tables ends
+ *   hello  who I am, my epoch, where each of my tables ends, and whether I answer the owner's console
  *   want   where to resume sending me each of your tables
  *   rows   a batch of one table, and how far into it that reaches
  *   state  what is running here, and who is signed into each profile
  *   panel  this machine's cores and disks, live, for the other side's dashboards
- *   ctl    driving sessions from Slack: follow yours, here is what they say, type this (see server.js)
+ *   ctl    driving sessions from Slack: follow yours, here is what they say, type this (see server.js);
+ *          and the owner's console on the other machine: list, show, type into and start yours (director.js)
  *   ping   still here
  *   error  why I am hanging up
  */
 export const PROTOCOL = 1;
+/**
+ * Said in `hello`: this tracker answers the owner's console over the link -
+ * lists its sessions, shows, types into and starts them for the owner's key on
+ * the other machine (director.js). A tracker from before says nothing of it.
+ */
+export const CONSOLE = 1;
 const POLL_MS = 2_000;
 const PING_MS = 15_000;
 const PANEL_MS = 4_000;
@@ -102,7 +109,7 @@ export function openLink({ input, output, serial, admit = () => null, onRows = (
     if (typeof msg.id !== 'string' || !/^[0-9a-f]{6,32}$/.test(msg.id)) return fail('malformed hello');
     if (msg.id === me.id) return fail('both ends are the same index');
     const name = String(msg.name ?? msg.id).replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, 64) || msg.id;
-    link.peer = { id: msg.id, name, epoch: String(msg.epoch ?? '').slice(0, 64) };
+    link.peer = { id: msg.id, name, epoch: String(msg.epoch ?? '').slice(0, 64), console: Number.isSafeInteger(msg.console) ? msg.console : 0 };
     settleHello(link.peer);
     // A probe only asks who is there.
     if (probe || msg.probe) return close();
@@ -243,7 +250,7 @@ export function openLink({ input, output, serial, admit = () => null, onRows = (
 
   let ends = {};
   try { ends = tableEnds(); } catch { /* sent without them; the peer then trusts its cursors */ }
-  write({ t: 'hello', v: PROTOCOL, id: me.id, name: me.name, epoch: me.epoch, ends, ...(probe ? { probe: true } : {}) });
+  write({ t: 'hello', v: PROTOCOL, id: me.id, name: me.name, epoch: me.epoch, ends, console: CONSOLE, ...(probe ? { probe: true } : {}) });
   return link;
 }
 

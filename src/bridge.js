@@ -1085,10 +1085,10 @@ export function startBridge({ info = () => null, usage = () => '', here = 'this 
     mark({ channel: ev.channel, ts: ev.ts }, 'hourglass_flowing_sand');
   }
 
-  /** A session of this machine, with its thread, for the director to act on. */
-  async function directorSession(id) {
-    const x = live.get(keyOf(null, id));
-    if (!x || x.ended) throw new Error('no such session running here');
+  /** A session of this machine (or, for the owner, a synced one's), with its thread, for the director to act on. */
+  async function directorSession(id, machine = null) {
+    const x = live.get(keyOf(machine, id));
+    if (!x || x.ended) throw new Error(machine ? `no such session running on ${machines.get(machine)?.name ?? 'that machine'}` : 'no such session running here');
     await chain(x, () => ensureThread(x));
     if (!x.thread) throw new Error('its Slack thread could not be made');
     return x;
@@ -1104,9 +1104,9 @@ export function startBridge({ info = () => null, usage = () => '', here = 'this 
   };
 
   /** What the director types: shown in the thread as its own, then typed - or held for an open prompt - as a reply is. */
-  async function directorType(id, text, what = 'typed', as = 'director') {
+  async function directorType(id, text, what = 'typed', as = 'director', machine = null) {
     const who = ACTORS[as];
-    const x = await directorSession(id);
+    const x = await directorSession(id, machine);
     const typed = what === 'typed';
     const r = await post(x.thread.channel, x.thread.ts, `${who.name} ${what}${typed ? ':' : ''} ${clip(text, 150)}`, {
       blocks: [context(`${who.emoji} *${who.name}* ${what}${typed ? ':' : ` \`${escape(text)}\``}`), ...(typed ? sections(text).slice(0, 30) : [])],
@@ -1128,9 +1128,9 @@ export function startBridge({ info = () => null, usage = () => '', here = 'this 
   }
 
   /** Keys the director presses: a choice on its prompt, by number, or keys by name. */
-  async function directorKeys(id, { keys = null, choice = null }, as = 'director') {
+  async function directorKeys(id, { keys = null, choice = null }, as = 'director', machine = null) {
     const who = ACTORS[as];
-    const x = await directorSession(id);
+    const x = await directorSession(id, machine);
     // One digit on an open prompt picks that choice: said by its name.
     if (!choice && keys.length === 1 && /^[1-9]$/.test(keys[0]) && x.s.status === 'waiting') choice = Number(keys[0]);
     let label, pressed, isChoice = false;
@@ -1364,7 +1364,9 @@ export function startBridge({ info = () => null, usage = () => '', here = 'this 
     status: () => ({ ...status, threads: cfg?.channel ? q.count.get(cfg.channel).n : 0, backlog: api?.backlog ?? 0 }),
     /* The director's way in: see director.js. */
     directorReady: () => ready() && !!machines.get('')?.online,
-    threadOf(id) { const x = live.get(keyOf(null, id)); return x?.thread ? link(x.thread.channel, x.thread.ts) : null; },
+    threadOf(id, machine = null) { const x = live.get(keyOf(machine, id)); return x?.thread ? link(x.thread.channel, x.thread.ts) : null; },
+    /** Does a synced machine's session come through here, so what the owner does to it can show in its thread? */
+    carries: (id, machine) => ready() && !!machines.get(machine)?.online && !!live.get(keyOf(machine, id)) && !live.get(keyOf(machine, id)).ended,
     directorType, directorKeys, directorPost, directorEdit,
     async directorNote(id, text) { const x = await directorSession(id); return meta(x, text, 0); },
     /** A word in the thread of a session that has just ended, if it had one. */

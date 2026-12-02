@@ -567,8 +567,9 @@ test('the owner starts a session as `new <folder>` does: the owner\'s, its first
   assert.equal((await api('GET', `/launches/${pane}`)).status, 403, 'the owner\'s start is not the director\'s');
   assert.equal((await asOwner('GET', `/launches/${encodeURIComponent('%999')}`)).status, 404);
   assert.equal((await okOwner('GET', `/launches/${pane}`)).state, 'asking');
-  await okOwner('POST', `/launches/${pane}/keys`, { choice: 1 });
-  const up = await until('kappa up', async () => { const x = await okOwner('GET', `/launches/${pane}`); return x.state === 'up' && x; });
+  // Up as the choice is answered - and then forgotten - or soon after.
+  const chose = await okOwner('POST', `/launches/${pane}/keys`, { choice: 1 });
+  const up = chose.state === 'up' ? chose : await until('kappa up', async () => { const x = await okOwner('GET', `/launches/${pane}`); return x.state === 'up' && x; });
   assert.equal((await ok('GET', `/sessions/${up.id}`)).owner, 'owner');
   await okOwner('POST', `/sessions/${up.id}/stop`);
   assert.equal((await asOwner('GET', `/launches/${pane}`)).status, 404, 'forgotten once up');
@@ -584,4 +585,81 @@ test('the owner starts a session as `new <folder>` does: the owner\'s, its first
   assert.match(said.why, /isn't trusted/);
   await until('its tmux session closed', () => tmux('has-session', '-t', '=lambda-dir').status !== 0);
   for (const n of ['iota-dir', 'kappa-dir']) tmux('kill-session', '-t', `=${n}`);
+});
+
+test('the owner\'s console: every session says where it runs, the screen comes as drawn, and keys go in as typed at the keyboard', { skip: !hasTmux, timeout: 60_000 }, async () => {
+  const all = await okOwner('GET', '/sessions');
+  const me = all.machines[0];
+  assert.deepEqual({ ...me, id: null, name: null }, { id: null, name: null, here: true, online: true, ready: true });
+  assert.deepEqual(all.machines.length, 1, 'no machine synced here');
+  assert.ok(all.sessions.length && all.sessions.every((s) => s.machine.here === true && s.machine.id === me.id && s.machine.name === me.name), JSON.stringify(all.sessions));
+  assert.equal((await ok('GET', '/sessions')).machines, undefined, 'the director is shown this machine\'s sessions as before');
+
+  // The screen as drawn, colours and all, beside the text as before.
+  const plain = await okOwner('GET', `/sessions/${t.alpha}/screen`);
+  assert.equal(plain.ansi, undefined);
+  assert.deepEqual(Object.keys(plain), ['text', 'choices']);
+  await until('its input box empty, so its placeholder shows dim', async () => (await okOwner('GET', `/sessions/${t.alpha}`)).state === 'idle');
+  const drawn = await until('the dim placeholder', async () => { const x = await okOwner('GET', `/sessions/${t.alpha}/screen?ansi=1`); return /\x1b\[[0-9;]*2m/.test(x.ansi) && x; });
+  assert.ok(!drawn.text.includes('\x1b'), 'the text stays plain');
+  assert.match(drawn.text, /fake · idle/);
+  assert.deepEqual(drawn.choices, []);
+
+  // Text as it is - a semicolon at its end too, which tmux would otherwise take as its own - and keys by name, in order.
+  const alphaT = transcriptOf(t.alphaCwd, t.alpha);
+  const posts = slack.posts().length;
+  assert.deepEqual(await okOwner('POST', `/sessions/${t.alpha}/input`, { seq: [
+    { text: 'typed at' }, { text: ' the keys;' }, { keys: ['bspace'] }, { text: ';;' }, { keys: ['enter'] },
+  ] }), { ok: true });
+  await until('it typed', () => prompts(alphaT).includes('typed at the keys;;'));
+  // Shown in its thread as typed at the terminal, since it was; nothing else is posted for it.
+  await until('the turn in its thread', () => inThread(t.alphaThread).find((p) => /at the terminal: “typed at the keys;;”/.test(blocksText(p))));
+  assert.ok(!slack.posts().slice(posts).some((p) => /you, in Overlook/.test(blocksText(p))), 'nothing posted as the owner\'s');
+  // A message ending in a semicolon arrives whole, however it is sent.
+  await until('idle', async () => (await okOwner('GET', `/sessions/${t.alpha}`)).state === 'idle');
+  await okOwner('POST', `/sessions/${t.alpha}/type`, { text: 'ends in a semicolon;' });
+  await until('the semicolon kept', () => prompts(alphaT).includes('ends in a semicolon;'));
+});
+
+test('the owner\'s console refuses what the keyboard can\'t take: control characters, Ctrl-C, too much, and a session it can\'t type into', { skip: !hasTmux, timeout: 60_000 }, async () => {
+  const refused = async (seq, status, why, as = asOwner) => {
+    const r = await as('POST', `/sessions/${t.alpha}/input`, { seq });
+    assert.equal(r.status, status, `${JSON.stringify(seq).slice(0, 80)}: ${JSON.stringify(r.body)}`);
+    assert.match(r.body.error, why);
+  };
+  await refused([{ text: 'x' }], 403, /only the owner/, (m, p, b) => api(m, p, b));
+  await refused([{ text: 'two\nlines' }], 400, /printable characters only/);
+  await refused([{ text: '\x1b[A' }], 400, /printable characters only/);
+  await refused([{ text: 'tab\there' }], 400, /printable characters only/);
+  await refused([{ keys: ['ctrl-c'] }], 400, /Ctrl-C/);
+  await refused([{ keys: ['up', 'nonsense'] }], 400, /is not a key/);
+  await refused([], 400, /seq/);
+  await refused('abc', 400, /seq/);
+  await refused([{ text: 'a', keys: ['enter'] }], 400, /\{ text \} or \{ keys \}/);
+  await refused([{ text: '' }], 400, /some text/);
+  await refused(Array(51).fill({ text: 'a' }), 400, /at most 50 items/);
+  await refused([{ text: 'a'.repeat(2000) }, { text: 'b'.repeat(2001) }], 400, /at most 4000 characters/);
+  assert.equal((await asOwner('POST', '/sessions/nope/input', { seq: [{ text: 'x' }] })).status, 404);
+  assert.ok(!prompts(transcriptOf(t.alphaCwd, t.alpha)).some((p) => /two|tab|nonsense/.test(p)), 'nothing refused was typed');
+
+  // Claude in its pane, but not in charge of it: a job in the background of the pane's shell.
+  const cwd = path.join(home, 'work', 'mu');
+  fs.mkdirSync(cwd, { recursive: true });
+  const pidFile = path.join(root, 'mu.pid');
+  const pane = tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-s', 'mu', '-c', cwd, `sh -c 'set -m; sleep 300 & echo $! > ${pidFile}; exec sleep 301'`).stdout.trim();
+  const pid = Number(await until('the job', () => { try { return fs.readFileSync(pidFile, 'utf8').trim(); } catch { return null; } }));
+  const id = 'eeeeeeee-1111-2222-3333-444444444444';
+  const reg = path.join(prof, 'sessions', `${pid}.json`);
+  fs.writeFileSync(reg, JSON.stringify({ pid, sessionId: id, cwd, kind: 'interactive', tmux: `mu:@0.${pane}`, status: 'idle', startedAt: Date.now(), updatedAt: Date.now() }));
+  try {
+    const mu = await until('it listed, not controllable', async () => { const x = await asOwner('GET', `/sessions/${id}`); return x.status === 200 && x.body; });
+    assert.equal(mu.controllable, false);
+    const r = await asOwner('POST', `/sessions/${id}/input`, { seq: [{ text: 'never typed' }] });
+    assert.equal(r.status, 409, JSON.stringify(r.body));
+    assert.match(r.body.error, /can't type into it: something else has its pane/);
+  } finally {
+    fs.rmSync(reg, { force: true });
+    try { process.kill(pid); } catch { /* gone */ }
+    tmux('kill-session', '-t', '=mu');
+  }
 });

@@ -11,7 +11,7 @@ import { verifyWindowModel } from './calibrate.js';
 import { startWatcher } from './watcher.js';
 import { listAccounts } from './accounts.js';
 import { notify } from './notify.js';
-import { PROTOCOL, advertise, startSync } from './sync.js';
+import { PROTOCOL, CONSOLE, advertise, startSync } from './sync.js';
 import { plan, runFailover } from './failover.js';
 import { send, onSend } from './notify.js';
 import { setMeta } from './db.js';
@@ -19,7 +19,7 @@ import { accountsCsv, exportFileName } from './export.js';
 import { startPanes } from './panes.js';
 import { startBridge, bridgeStatus, readConfig as slackConfig } from './bridge.js';
 import { startDirector, directorKey, ownerKey } from './director.js';
-import { machine } from './replica.js';
+import { machine, remoteMachines } from './replica.js';
 import { useLinks, onPanel, panelOf, ask, onBoxControl } from './fleet.js';
 import { setPlanPrice } from './plans.js';
 import { previewCleanup, runCleanup, onCleanupChange } from './cleanup.js';
@@ -530,7 +530,9 @@ async function follow(addr) {
  * The bridge to Slack, and the sessions here it - or another machine's bridge
  * - follows and types into. Each synced machine's tracker follows its own
  * sessions and sends what they say over the sync connection; whichever
- * machine has Slack set up does the talking to Slack for all of them.
+ * machine has Slack set up does the talking to Slack for all of them. The
+ * owner's key reaches the other machines' sessions over the same connection,
+ * Slack or not: each machine's director answers for its own.
  */
 function startDriving({ sync, log }) {
   let panes = null;
@@ -549,8 +551,34 @@ function startDriving({ sync, log }) {
       transcript: (id) => panes?.transcript(id) ?? null,
       info: sessionInfo,
       wake: () => want(),
+      here: () => { const m = machine(); return { id: m.id, name: m.name }; },
+      peers,
+      remote: askPeer,
     },
   });
+
+  /**
+   * Every machine this one syncs with: connected or not, and whether its
+   * tracker answers the owner's console (sync.js, CONSOLE). A link silent for
+   * half a minute - a laptop gone to sleep, say, its connection not yet timed
+   * out - is not waited on: a tracker sends something every few seconds.
+   */
+  function peers() {
+    const all = new Map();
+    try { for (const m of remoteMachines()) all.set(m.id, { id: m.id, name: m.name, link: null }); } catch { /* only those connected */ }
+    for (const l of sync()?.links() ?? []) if (l.peer && Date.now() - l.heardAt < 30_000) all.set(l.peer.id, { id: l.peer.id, name: l.peer.name, link: l });
+    return [...all.values()].map((p) => ({ ...p, online: !!p.link, ready: !!p.link && p.link.peer.console >= CONSOLE }));
+  }
+
+  /** Ask a synced machine's director to do something for the owner there; refused, naming it, when it can't. */
+  function askPeer(id, op, ms) {
+    const p = peers().find((x) => x.id === id);
+    const name = p?.name ?? 'that machine';
+    const refuse = (why) => Promise.reject(Object.assign(new Error(why), { status: 409 }));
+    if (!p?.online) return refuse(`${name} is not connected`);
+    if (!p.ready) return refuse(`${name}'s tracker is too old to answer this: update it there - git pull in its claude-tracker, then claude-tracker service install`);
+    return remoteAct(p.link, ms)({ ...op, op: 'console' });
+  }
 
   const bridge = startBridge({
     here: machine().name,
@@ -584,9 +612,9 @@ function startDriving({ sync, log }) {
   }
 
   /** Ask a machine whose sessions come through here to do something to one. */
-  const remoteAct = (link) => (op) => new Promise((resolve, reject) => {
+  const remoteAct = (link, ms = 30_000) => (op) => new Promise((resolve, reject) => {
     const id = nextId++;
-    const timer = setTimeout(() => { asked.delete(id); reject(new Error(`${link.peer.name} did not answer`)); }, 30_000);
+    const timer = setTimeout(() => { asked.delete(id); reject(new Error(`${link.peer.name} did not answer`)); }, ms);
     asked.set(id, { resolve, reject, timer });
     link.send({ t: 'ctl', k: 'do', id, op });
   });
@@ -631,9 +659,13 @@ function startDriving({ sync, log }) {
       case 'do': {
         let reply;
         try {
-          if (!panes) throw new Error('not following the sessions here');
-          reply = { ok: true, r: await panes.act(msg.op ?? {}) };
-        } catch (err) { reply = { ok: false, error: err.message }; }
+          // For the owner at their console on the other machine: answered by the director here, as for the owner's key.
+          if (msg.op?.op === 'console') reply = { ok: true, r: await director.console(msg.op) };
+          else {
+            if (!panes) throw new Error('not following the sessions here');
+            reply = { ok: true, r: await panes.act(msg.op ?? {}) };
+          }
+        } catch (err) { reply = { ok: false, error: err.message, ...(Number.isInteger(err.status) ? { status: err.status } : {}) }; }
         link.send({ t: 'ctl', k: 'done', id: msg.id, ...reply });
         return;
       }
@@ -642,7 +674,8 @@ function startDriving({ sync, log }) {
         if (!a) return;
         asked.delete(msg.id);
         clearTimeout(a.timer);
-        if (msg.ok) a.resolve(msg.r); else a.reject(new Error(msg.error ?? 'failed'));
+        if (msg.ok) a.resolve(msg.r);
+        else a.reject(Object.assign(new Error(String(msg.error ?? 'failed').slice(0, 1000)), Number.isInteger(msg.status) ? { status: msg.status } : {}));
         return;
       }
       default:

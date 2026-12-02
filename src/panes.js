@@ -429,6 +429,27 @@ export function parseKeys(words) {
   return out;
 }
 
+/**
+ * One tmux command line that types `seq` into `pane`, in order: each `{ text }`
+ * as it is, each `{ keys }` by name (parseKeys, so never Ctrl-C). tmux takes an
+ * argument ending in `;` as the end of a command, dropping the semicolon - and
+ * `\;` loses its backslash just as surely - so semicolons at the end of a text
+ * are sent as their character code.
+ */
+export function typing(pane, seq) {
+  const args = [];
+  const cmd = (...a) => { if (args.length) args.push(';'); args.push('send-keys', '-t', pane, ...a); };
+  for (const item of seq) {
+    if (typeof item.text === 'string') {
+      const semis = item.text.length - item.text.replace(/;+$/, '').length;
+      const head = item.text.slice(0, item.text.length - semis);
+      if (head) cmd('-l', '--', head);
+      if (semis) cmd('-H', ...Array(semis).fill('3b'));
+    } else cmd('--', ...parseKeys(item.keys));
+  }
+  return args;
+}
+
 const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
 const real = (p) => { try { return fs.realpathSync(p); } catch { return p; } };
 const tildeOf = (p) => (p === HOME || p.startsWith(`${HOME}/`) ? `~${p.slice(HOME.length)}` : p);
@@ -707,6 +728,7 @@ export function startPanes({ onSessions = () => {}, onItems = () => {} } = {}) {
   // `--` before what is sent: a message starting with "-" is not an option of tmux's.
   const send = (s, keys) => tmux(s.socket, ['send-keys', '-t', s.pane, '--', ...keys]);
   const capture = (s, colours = false) => tmux(s.socket, ['capture-pane', '-p', ...(colours ? ['-e'] : []), '-t', s.pane]);
+  const literal = (socket, pane, text) => tmux(socket, typing(pane, [{ text }]));
 
   /** Empty the input box without pressing anything that could interrupt or exit. */
   async function clearInput(s) {
@@ -736,7 +758,7 @@ export function startPanes({ onSessions = () => {}, onItems = () => {} } = {}) {
       // they are, so even unbracketed, no line is sent as if Enter were pressed.
       await tmux(s.socket, ['paste-buffer', '-p', '-r', '-d', '-b', buf, '-t', s.pane]);
     } else {
-      await tmux(s.socket, ['send-keys', '-t', s.pane, '-l', '--', text]);
+      await literal(s.socket, s.pane, text);
     }
     await sleep(150 + Math.min(1500, text.length / 10));
     await send(s, ['Enter']);
@@ -767,7 +789,7 @@ export function startPanes({ onSessions = () => {}, onItems = () => {} } = {}) {
     for (let i = 2; names.has(name); i++) name = `${base}-${i}`;
     const pane = (await tmux(socket, ['new-session', '-d', '-s', name, '-c', full, '-P', '-F', '#{pane_id}'])).trim();
     await sleep(300);
-    await tmux(socket, ['send-keys', '-t', pane, '-l', '--', typed]);
+    await literal(socket, pane, typed);
     await tmux(socket, ['send-keys', '-t', pane, 'Enter']);
     if (prompt?.trim()) launched.set(pane, { prompt, at: Date.now() });
     made.set(pane, Date.now());
@@ -828,10 +850,12 @@ export function startPanes({ onSessions = () => {}, onItems = () => {} } = {}) {
     return { text: await tmux(socket, ['capture-pane', '-p', '-t', pane]), shell: SHELLS.has(p.command) };
   }
 
-  async function screen(s) {
-    const text = (await capture(s)).replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trimEnd();
+  /** What its pane shows; with `ansi`, also as drawn - colours and all, every row kept - for a console to render. */
+  async function screen(s, ansi = false) {
+    const [raw, drawn] = await Promise.all([capture(s), ansi ? capture(s, true) : null]);
+    const text = raw.replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trimEnd();
     const waiting = s.status === 'waiting' || !s.status;
-    return { text, options: waiting ? screenOptions(text) : [], dialog: waiting ? screenDialog(text) : null };
+    return { text, options: waiting ? screenOptions(text) : [], dialog: waiting ? screenDialog(text) : null, ...(ansi ? { ansi: drawn.replace(/\n$/, '') } : {}) };
   }
 
   return {
@@ -861,7 +885,9 @@ export function startPanes({ onSessions = () => {}, onItems = () => {} } = {}) {
           await sleep(500);
           return { screen: await screen(await check(op.sessionId)) };
         }
-        case 'screen': return { screen: await screen(s) };
+        // Typed as at its keyboard: everything in one go, in order, and nothing waited for.
+        case 'input': await tmux(s.socket, typing(s.pane, op.seq)); return { ok: true };
+        case 'screen': return { screen: await screen(s, !!op.ansi) };
         default: throw new Error(`unknown action ${op.op}`);
       }
     },
