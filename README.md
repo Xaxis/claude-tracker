@@ -658,9 +658,16 @@ director's service. Never give it to the director itself. A request with it:
 - reaches the machines this one syncs with (see "Syncing machines"):
   - `GET /sessions` also lists their sessions, and every session says where it
     runs: `machine: { id, name, here }`. Another machine's is always yours
-    (`owner: "owner"`), with its thread when that thread is in the Slack here.
-    `machines` lists each machine, whether it is connected (`online`) and
-    whether its tracker can answer (`ready`);
+    (`owner: "owner"`), with its thread when that thread is in the Slack here,
+    and its `cwd` is the folder as it is there (`/Users/…` on a Mac);
+    `machines` lists every machine, as `GET /machines` does;
+  - `GET /machines` lists this machine and every one it syncs with:
+    `{ machines: [{ id, name, here, online, sessions, shares }] }`. `online`
+    says whether it is connected now (this one always is); `sessions` how many
+    it runs, or null when that can't be known (it isn't connected, its tracker
+    is too old, or it didn't answer in time); `shares` is false for one
+    connected with a tracker too old to share its sessions, which an update
+    there fixes. The director's key is refused (403);
   - a session there is read (`/screen`, `/turns`) and driven (`/input`,
     `/type`, `/keys`, `/command`, `/stop`) by its id, as one here is. With Slack
     here, what you type, press or run goes through its thread, as a reply there

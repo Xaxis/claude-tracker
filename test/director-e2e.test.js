@@ -590,8 +590,11 @@ test('the owner starts a session as `new <folder>` does: the owner\'s, its first
 test('the owner\'s console: every session says where it runs, the screen comes as drawn, and keys go in as typed at the keyboard', { skip: !hasTmux, timeout: 60_000 }, async () => {
   const all = await okOwner('GET', '/sessions');
   const me = all.machines[0];
-  assert.deepEqual({ ...me, id: null, name: null }, { id: null, name: null, here: true, online: true, ready: true });
+  assert.deepEqual({ ...me, id: null, name: null }, { id: null, name: null, here: true, online: true, sessions: all.sessions.length, shares: true });
   assert.deepEqual(all.machines.length, 1, 'no machine synced here');
+  assert.deepEqual(await okOwner('GET', '/machines'), { machines: all.machines }, 'the machines on their own, as the list has them');
+  const notYours = await api('GET', '/machines');
+  assert.equal(notYours.status, 403, 'the director is never shown the machines');
   assert.ok(all.sessions.length && all.sessions.every((s) => s.machine.here === true && s.machine.id === me.id && s.machine.name === me.name), JSON.stringify(all.sessions));
   assert.equal((await ok('GET', '/sessions')).machines, undefined, 'the director is shown this machine\'s sessions as before');
 

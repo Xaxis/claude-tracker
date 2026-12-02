@@ -780,15 +780,21 @@ export function startDirector({ hands, log = () => {} }) {
     });
   }
 
-  /** The sessions of every synced machine that answers; one that can't be reached, or is too old to say, isn't listed. */
-  async function remoteSessions() {
-    const lists = await Promise.all(hands.peers().filter((p) => p.ready).map((p) => peerCall(p, { ask: 'sessions' }, LIST_MS).then((l) => fromPeer(p, l, true), () => [])));
-    return lists.flat();
+  /** Every synced machine with its sessions: null from one that can't be reached, is too old to say, or didn't answer in time. */
+  function peerLists() {
+    return Promise.all(hands.peers().map(async (p) => ({
+      p, list: p.ready ? await peerCall(p, { ask: 'sessions' }, LIST_MS).then((l) => fromPeer(p, l, true), () => null) : null,
+    })));
   }
 
-  const machinesNow = () => [
-    { ...here(), online: true, ready: true },
-    ...hands.peers().map((p) => ({ ...there(p), online: p.online, ready: p.ready })),
+  /**
+   * This machine and every synced one: whether it is connected now, how many
+   * sessions it runs (null when that can't be known), and whether its tracker
+   * shares them - false only for one connected with a tracker too old to.
+   */
+  const machinesOf = (count, lists) => [
+    { ...here(), online: true, sessions: count, shares: true },
+    ...lists.map(({ p, list }) => ({ ...there(p), online: p.online, sessions: list ? list.length : null, shares: !p.online || p.ready })),
   ];
 
   /** The synced machine a start names, by name or id: null for this one. */
@@ -923,10 +929,15 @@ export function startDirector({ hands, log = () => {} }) {
     const parts = url.pathname.replace(/^\/api\/director\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
     const [a, id, op] = parts;
     const get = req.method === 'GET', postReq = req.method === 'POST';
+    if (a === 'machines' && !id && get) {
+      if (!owner) throw new Refused(403, 'only the owner\'s key lists the machines');
+      const [mine, lists] = await Promise.all([list(), peerLists()]);
+      return { machines: machinesOf(mine.length, lists) };
+    }
     if (a === 'sessions' && !id && get) {
-      const [sessions, others] = await Promise.all([list().then((l) => Promise.all(l.map(describe))), owner ? remoteSessions() : null]);
+      const [sessions, lists] = await Promise.all([list().then((l) => Promise.all(l.map(describe))), owner ? peerLists() : null]);
       if (!owner) return { paused: paused(), sessions };
-      return { paused: paused(), sessions: [...sessions, ...others], machines: machinesNow() };
+      return { paused: paused(), sessions: [...sessions, ...lists.flatMap((x) => x.list ?? [])], machines: machinesOf(sessions.length, lists) };
     }
     if (a === 'sessions' && !id && postReq) {
       const b = await body(req);

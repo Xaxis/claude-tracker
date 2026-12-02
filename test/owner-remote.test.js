@@ -136,9 +136,15 @@ test('the owner lists a synced machine\'s sessions beside these, each saying whe
   });
   const b = all.sessions.find((s) => s.id === BETA);
   const [me, other] = all.machines;
-  assert.deepEqual([me.name, me.here, me.online, me.ready], ['hub', true, true, true]);
-  assert.deepEqual([other.name, other.here, other.online, other.ready], ['peer', false, true, true]);
+  const here = all.sessions.filter((s) => s.machine.here).length;
+  assert.deepEqual([me.name, me.here, me.online, me.sessions, me.shares], ['hub', true, true, here, true]);
+  assert.deepEqual([other.name, other.here, other.online, other.sessions, other.shares], ['peer', false, true, 1, true]);
   t.peerId = other.id;
+  // The machines on their own, for the owner alone.
+  const machines = await hub.ok('GET', '/machines');
+  assert.deepEqual(machines, { machines: all.machines });
+  assert.deepEqual(Object.keys(machines.machines[1]).sort(), ['here', 'id', 'name', 'online', 'sessions', 'shares']);
+  assert.equal((await hub.api('GET', '/machines', null, 'director')).status, 403);
   assert.deepEqual(b.machine, { id: other.id, name: 'peer', here: false });
   assert.deepEqual([b.name, b.tmux, b.cwd, b.state, b.owner, b.controllable, b.waiting], ['beta', 'beta', t.beta.cwd, 'idle', 'owner', true, null]);
   assert.equal(typeof b.startedAt, 'number');
@@ -286,7 +292,9 @@ process.stdin.on('data', () => {}).on('end', () => process.exit(0));
   const add = hub.cli('sync', 'add', 'old.example', '--command', `'${process.execPath}' '${old}'`, '--port', String(hub.port));
   assert.equal(add.status, 0, add.stdout + add.stderr);
   const withOld = await until('the old tracker connected', async () => { const x = await hub.ok('GET', '/sessions'); return x.machines.find((m) => m.name === 'old' && m.online) && x; });
-  assert.equal(withOld.machines.find((m) => m.name === 'old').ready, false);
+  const oldOne = (await hub.ok('GET', '/machines')).machines.find((m) => m.name === 'old');
+  assert.deepEqual(oldOne, { id: 'abcdef012345', name: 'old', here: false, online: true, sessions: null, shares: false }, 'too old to share: how many it runs is unknown');
+  assert.deepEqual(withOld.machines.find((m) => m.name === 'old'), oldOne);
   assert.ok(withOld.sessions.some((s) => s.id === BETA), 'the peer\'s sessions still listed beside it');
   const tooOld = await hub.api('POST', '/sessions', { machine: 'old', cwd: '~' });
   assert.equal(tooOld.status, 409);
@@ -296,6 +304,8 @@ process.stdin.on('data', () => {}).on('end', () => process.exit(0));
   await peer.stop();
   const without = await until('the peer gone', async () => { const x = await hub.ok('GET', '/sessions'); return !x.machines.find((m) => m.name === 'peer').online && x; });
   assert.ok(!without.sessions.some((s) => s.id === BETA));
+  const gone = (await hub.ok('GET', '/machines')).machines.find((m) => m.name === 'peer');
+  assert.deepEqual([gone.online, gone.sessions, gone.shares], [false, null, true], 'offline: how many it runs is unknown, and it isn\'t known to be too old');
   for (const [method, p, body] of [['GET', `/sessions/${BETA}/screen`], ['POST', `/sessions/${BETA}/input`, { seq: [{ text: 'x' }] }], ['POST', '/sessions', { machine: 'peer', cwd: '~' }]]) {
     const r = await hub.api(method, p, body);
     assert.equal(r.status, 409, `${method} ${p}: ${JSON.stringify(r.body)}`);
