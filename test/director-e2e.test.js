@@ -571,5 +571,17 @@ test('the owner starts a session as `new <folder>` does: the owner\'s, its first
   const up = await until('kappa up', async () => { const x = await okOwner('GET', `/launches/${pane}`); return x.state === 'up' && x; });
   assert.equal((await ok('GET', `/sessions/${up.id}`)).owner, 'owner');
   await okOwner('POST', `/sessions/${up.id}/stop`);
+  assert.equal((await asOwner('GET', `/launches/${pane}`)).status, 404, 'forgotten once up');
+
+  // "No, exit": it ends before it starts, and its tmux session goes, so no shell is left unseen.
+  const m = path.join(home, 'work', 'lambda');
+  fs.mkdirSync(m, { recursive: true });
+  fs.writeFileSync(path.join(m, '.fake-start'), JSON.stringify({ then: 'ask' }));
+  const no = await okOwner('POST', '/sessions', { cwd: m, name: 'lambda-dir' });
+  assert.ok(no.asks, JSON.stringify(no));
+  const said = await okOwner('POST', `/launches/${encodeURIComponent(no.pane)}/keys`, { choice: 2 });
+  assert.equal(said.state, 'ended', JSON.stringify(said));
+  assert.match(said.why, /isn't trusted/);
+  await until('its tmux session closed', () => tmux('has-session', '-t', '=lambda-dir').status !== 0);
   for (const n of ['iota-dir', 'kappa-dir']) tmux('kill-session', '-t', `=${n}`);
 });

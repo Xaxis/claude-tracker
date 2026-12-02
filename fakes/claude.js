@@ -181,6 +181,9 @@ process.stdin.on('data', (d) => {
     const ch = s[0];
     s = s.slice(1);
     if (ch === '\x03') { cleanup(); process.exit(130); }                       // Ctrl-C
+    // The folder-trust question: "No, exit" ends it before it starts, back at the shell, as Claude Code does.
+    if (trusting && ch === '2') { process.stdout.write('\r\nClaude Code didn\'t start because this folder isn\'t trusted.\r\n'); process.exit(1); }
+    trusting = false;
     if (menu && /[12]/.test(ch)) { const yes = ch === '1'; menu = null; say(yes ? 'approved' : 'denied'); setStatus('idle'); continue; }
     if (ch === '\r') { const t = input; input = ''; if (t.trim()) submit(t); else draw(); continue; }
     if (ch === '\x15') { input = input.includes('\n') ? input.slice(0, input.lastIndexOf('\n') + 1) : ''; draw(); continue; }   // Ctrl-U
@@ -195,6 +198,7 @@ process.stdout.write('\x1b[?2004h');   // bracketed paste on, as Claude Code tur
 if (process.env.CLAUDE_CODE_OAUTH_TOKEN) {
   fs.writeFileSync(path.join(profile, `env-${sessionId}.json`), JSON.stringify({ token: process.env.CLAUDE_CODE_OAUTH_TOKEN, configDir: process.env.CLAUDE_CONFIG_DIR ?? null }));
 }
+let trusting = false;
 let start = null;
 try { start = JSON.parse(fs.readFileSync(path.join(cwd, '.fake-start'), 'utf8')); } catch { /* up at once */ }
 setTimeout(() => {
@@ -205,6 +209,7 @@ setTimeout(() => {
   if (start?.then === 'hang') { process.stdout.write('\x1b[2J\x1b[H Starting…\r\n'); return; }
   if (start?.then === 'ask') {
     menu = ['Yes, I trust this folder', 'No, exit'];
+    trusting = true;
     process.stdout.write(`\x1b[2J\x1b[H${'─'.repeat(50)}\r\n Accessing workspace:\r\n\r\n ${cwd}\r\n\r\n Quick safety check: Is this a project you trust?\r\n\r\n ❯ 1. ${menu[0]}\r\n   2. ${menu[1]}\r\n\r\n Enter to confirm · Esc to cancel\r\n`);
     return;
   }

@@ -581,7 +581,7 @@ export function startDirector({ hands, log = () => {} }) {
       // Its shell shows first, for a moment, before Claude: only looked at once Claude has had time to draw.
       const since = Date.now() - l.at;
       const x = since > 2500 ? await early(l).catch(() => null) : null;
-      if (x?.state === 'ended' && since > 10_000) { ownerLaunches.delete(r.pane); throw new Refused(409, x.why); }
+      if (x?.state === 'ended' && since > 10_000) { await settled(l, x); throw new Refused(409, x.why); }
       if (x?.state === 'asking') return { id: null, tmux: r.tmux, cwd: r.dir, pane: r.pane, asks: { text: x.text, choices: x.choices } };
       await new Promise((res) => setTimeout(res, 500));
     }
@@ -602,6 +602,17 @@ export function startDirector({ hands, log = () => {} }) {
     return { state: 'starting', text };
   }
 
+  /**
+   * An owner's start that has come up or ended is forgotten; one that ended before Claude began
+   * has its tmux session closed, as the director's are, so no shell is left behind that no
+   * dashboard shows. Only a pane back at a shell that no one has open is closed.
+   */
+  async function settled(l, x) {
+    if (x.state === 'up' || x.state === 'ended') ownerLaunches.delete(l.pane);
+    if (x.state === 'ended') await hands.act({ op: 'close', pane: l.pane, socket: l.socket }).catch((err) => log(`owner start ${l.tmux}: ${err.message}`));
+    return x;
+  }
+
   function launchOf(pane) {
     const l = ownerLaunches.get(pane);
     if (!l) throw new Refused(404, 'not a start of the owner\'s that is still coming up');
@@ -615,7 +626,7 @@ export function startDirector({ hands, log = () => {} }) {
     if (!o) throw new Refused(409, r.screen.options?.length ? `it offers ${r.screen.options.length} choices` : 'it is not asking anything now');
     await hands.act({ op: 'early', pane: l.pane, socket: l.socket, keys: o.keys.map((k) => k.toLowerCase()) });
     await new Promise((res) => setTimeout(res, 600));
-    return early(l);
+    return settled(l, await early(l));
   }
 
   /** What the owner types, presses or runs: through the bridge, so the thread shows it, or straight in when Slack is not set up. */
@@ -712,7 +723,7 @@ export function startDirector({ hands, log = () => {} }) {
     if (a === 'launches') {
       if (!owner) throw new Refused(403, 'the owner\'s starts are the owner\'s');
       const l = launchOf(id);
-      if (get && !op) return early(l);
+      if (get && !op) return settled(l, await early(l));
       if (postReq && op === 'keys') {
         const n = Number((await body(req)).choice);
         if (!Number.isInteger(n) || n < 1 || n > 9) throw new Refused(400, 'choice: 1 to 9');
