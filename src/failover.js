@@ -454,17 +454,34 @@ function weekMates(at) {
 }
 
 /**
+ * Who `email` is - account, organization and plan - as this machine knows it: from what its
+ * sessions recorded, or a sign-in a spare holds for it. A token cannot say whose it is (it has
+ * only the inference scope), so an account never signed in anywhere here is not known.
+ */
+export function accountFor(email) {
+  const e = email.toLowerCase();
+  const row = db().prepare('SELECT account_uuid, email, org_uuid, rate_limit_tier FROM accounts WHERE lower(email) = ?').get(e);
+  if (row?.account_uuid) return { accountUuid: row.account_uuid, emailAddress: row.email, organizationUuid: row.org_uuid, rateLimitTier: row.rate_limit_tier };
+  for (const s of spares()) {
+    if (s.email?.toLowerCase() !== e) continue;
+    let x = null;
+    try { x = readSignin(s); } catch { /* unreadable: not known from here */ }
+    if (x?.account?.accountUuid) return { ...x.account, rateLimitTier: x.oauth?.rateLimitTier ?? null };
+  }
+  return null;
+}
+
+/**
  * Keep `email`'s long-lived token, from `claude setup-token`, in a spare. It lasts a year
  * and is never refreshed, so being in two places does not use it up as it would a
  * sign-in: one token is a spare on every machine. It can only run Claude - claude.ai's
  * connectors, Remote Control and Claude in Chrome want a full sign-in.
  */
-export async function addToken(email, token, { until = Date.now() + LONG_LIVED_MS, account = null, check = true, anyway = false } = {}) {
+export async function addToken(email, token, { until = Date.now() + LONG_LIVED_MS, account = null, check = true, anyway = false, name } = {}) {
   const e = email.toLowerCase();
   const t = String(token ?? '').replace(/\s+/g, '');
   if (!LONG_TOKEN.test(t)) return { error: 'that is not a long-lived token - they start sk-ant-oat' };
-  const row = db().prepare('SELECT account_uuid, email, org_uuid, rate_limit_tier FROM accounts WHERE lower(email) = ?').get(e);
-  const who = account ?? (row && { accountUuid: row.account_uuid, emailAddress: row.email, organizationUuid: row.org_uuid, rateLimitTier: row.rate_limit_tier });
+  const who = account ?? accountFor(email);
   if (!who?.accountUuid) return { error: `${email} has not been seen on this machine yet, so its account is not known` };
   let confirmed = false;
   if (check) {
@@ -479,7 +496,7 @@ export async function addToken(email, token, { until = Date.now() + LONG_LIVED_M
     }
   }
   const list = spares();
-  const spare = list.find((s) => s.email?.toLowerCase() === e) ?? list.find((s) => s.for?.toLowerCase() === e && !s.accountUuid) ?? makeSpare(email);
+  const spare = list.find((s) => s.email?.toLowerCase() === e) ?? list.find((s) => s.for?.toLowerCase() === e && !s.accountUuid) ?? makeSpare(email, name);
   const tier = who.rateLimitTier ?? null;
   withStorageLock(spare.dir, () => writeSignin(spare, {
     oauth: { accessToken: t, refreshToken: null, expiresAt: null, refreshTokenExpiresAt: until, scopes: ['user:inference'], subscriptionType: planOf(tier), rateLimitTier: tier },
@@ -538,6 +555,7 @@ export async function addSpare(email, name, profiles = discoverProfiles()) {
   const waiting = list.find((s) => s.for?.toLowerCase() === e && (!s.accountUuid || !lasts(s)));
   const spare = waiting ?? makeSpare(email, name ?? email.split('@')[0]);
   const code = await claude(['auth', 'login', '--email', email], { ...process.env, CLAUDE_CONFIG_DIR: spare.dir });
+  healthRead.clear();   // its sign-in changed, or may have
   const who = readSignin(spare);
   if (code !== 0 || !who) return { error: 'not signed in', spare };
   if (who.account.emailAddress?.toLowerCase() !== e) {

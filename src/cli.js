@@ -678,7 +678,19 @@ async function cmdPool(action, args, flags) {
   }
   if (action === 'add' && (flags.long || flags.token)) {
     const email = args[0];
-    if (!email || !/^[^\s@]+@[^\s@]+$/.test(email)) { console.error('usage: claude-tracker pool add <email> --long'); process.exitCode = 1; return; }
+    if (!email || !/^[^\s@]+@[^\s@]+$/.test(email)) { console.error('usage: claude-tracker pool add <email> --long [--as <name>]'); process.exitCode = 1; return; }
+    const name = typeof flags.as === 'string' ? flags.as : undefined;
+    // A token cannot say whose it is: an account new here is signed in once first, so it is known.
+    if (!F.accountFor(email)) {
+      console.log(`${email} is new on this machine. Signing it in once first, so its account is known - finish the login in your browser.\n`);
+      const s = await F.addSpare(email, name);
+      if (s.error || !F.accountFor(email)) {
+        console.error(`\n${c.red}✗${c.reset} ${s.error ?? s.already ?? 'its account is still not known'}. Try again with a private browser window: claude-tracker pool add ${email} --long${name ? ` --as ${name}` : ''}`);
+        process.exitCode = 1;
+        return;
+      }
+      console.log(`\n${c.green}✓${c.reset} ${email} is signed in. Now its year-long token.\n`);
+    }
     let token = typeof flags.token === 'string' ? flags.token : null;
     let caught = false;
     if (!token) {
@@ -691,12 +703,12 @@ async function cmdPool(action, args, flags) {
     if (token == null) { console.error('Nothing was changed.'); process.exitCode = 1; return; }
     console.log(`${c.dim}Checking Claude runs on it, and whose it is…${c.reset}`);
     const anyway = !!flags.anyway;
-    let r = await F.addToken(email, token, { anyway });
+    let r = await F.addToken(email, token, { anyway, name });
     if (r.error && caught && !r.wrongAccount) {
       console.error(`${c.red}✗${c.reset} ${r.error}.`);
       const pasted = await pastedToken('Paste the token it printed (sk-ant-oat…) - line breaks and all - then Enter: ');
       if (pasted == null) { console.error('Nothing was changed.'); process.exitCode = 1; return; }
-      r = await F.addToken(email, pasted, { anyway });
+      r = await F.addToken(email, pasted, { anyway, name });
     }
     if (r.error) { console.error(`${c.red}✗${c.reset} ${r.error}. Nothing was changed.`); process.exitCode = 1; return; }
     console.log(`${c.green}✓${c.reset} ${email} is a spare for a year, in ${r.added.shown}.${r.confirmed ? ` It is ${email}'s: its week resets when ${email}'s does.` : ''}`);

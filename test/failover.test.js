@@ -14,6 +14,11 @@ import { spawnSync } from 'node:child_process';
 const SRC = new URL('../src/', import.meta.url).href;
 const CLI = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'bin', 'cli.js');
 
+// Sign-ins here are files, as on Linux, on every machine. On a Mac the real security(1) would be
+// asked to store into a scratch home's keychain, which does not exist: a system dialog the user
+// has to dismiss. The Keychain store's own tests pass 'darwin' and a stand-in security(1).
+process.env.CLAUDE_TRACKER_PLATFORM = 'linux';
+
 function scratch() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-switch-'));
   test.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -682,6 +687,46 @@ esac
   assert.equal(JSON.parse(fs.readFileSync(path.join(other, '.claude-pool-b', '.claude.json'), 'utf8')).oauthAccount.accountUuid, 'B');
   r = cli(other, ['import'], tokens);
   assert.match(r.stdout, /b@x\.com: already here/);
+});
+
+test('pool add --long signs an account new here in first, so its token is known to be its, in the spare named', () => {
+  const root = scratch();
+  fs.mkdirSync(path.join(root, '.claude', 'projects'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.claude', 'settings.json'), '{}');
+  fs.writeFileSync(path.join(root, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: 'main', emailAddress: 'main@x.com' } }));
+  // Claude Code, as far as this goes: the browser login signs in as $AS; setup-token draws no token, so it is pasted.
+  const fake = path.join(root, 'claude');
+  fs.writeFileSync(fake, `#!/bin/sh
+case "$1 $2" in
+  "auth login") printf '{"oauthAccount":{"accountUuid":"u-%s","emailAddress":"%s","organizationUuid":"org-n"}}' "$AS" "$AS" > "$CLAUDE_CONFIG_DIR/.claude.json"
+                printf '{"claudeAiOauth":{"accessToken":"at","refreshToken":"rt","rateLimitTier":"default_claude_max_20x"}}' > "$CLAUDE_CONFIG_DIR/.credentials.json" ;;
+  "setup-token "*) printf ' Store this token securely.\\n' ;;
+  "-p "*) printf '{"type":"result","subtype":"success","is_error":false,"result":"ok"}\\n' ;;
+esac
+`, { mode: 0o755 });
+  const good = 'sk-ant-oat01-' + 'n'.repeat(80);
+  const add = (as) => spawnSync(process.execPath, [CLI, 'pool', 'add', 'new@x.com', '--long', '--as', 'nova'], {
+    env: { ...process.env, HOME: root, CLAUDE_TRACKER_DIR: path.join(root, 'data'), CLAUDE_TRACKER_CLAUDE: fake, AS: as, CLAUDE_CONFIG_DIR: '', NO_COLOR: '1', PATH: '/nonexistent' },
+    encoding: 'utf8', input: `${good}\n`, timeout: 60_000,
+  });
+  const spare = path.join(root, '.claude-pool-nova');
+  let r = add('someone@else.com');
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /new@x\.com is new on this machine/);
+  assert.match(r.stderr, /signed in as someone@else\.com, not new@x\.com, so that was undone/);
+  assert.doesNotMatch(r.stdout, /year-long token/, 'no token is asked for while its account is not known');
+  r = add('new@x.com');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /new@x\.com is a spare for a year, in ~\/\.claude-pool-nova/);
+  const creds = JSON.parse(fs.readFileSync(path.join(spare, '.credentials.json'), 'utf8')).claudeAiOauth;
+  assert.deepEqual([creds.accessToken, creds.refreshToken, creds.rateLimitTier], [good, null, 'default_claude_max_20x']);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(spare, '.claude.json'), 'utf8')).oauthAccount,
+    { accountUuid: 'u-new@x.com', emailAddress: 'new@x.com', organizationUuid: 'org-n' });
+  // Known now: adding it again goes straight to the token, in the same spare.
+  r = add('new@x.com');
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stdout, /is new on this machine/);
+  assert.match(r.stdout, /in ~\/\.claude-pool-nova/);
 });
 
 test('when every account is nearly used up, each runs to the end before the next', () => {

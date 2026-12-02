@@ -5,6 +5,9 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { configFileOf } from './paths.js';
 
+/** The platform whose store sign-ins are kept in: a test runs the Linux files on a Mac. */
+const PLATFORM = () => process.env.CLAUDE_TRACKER_PLATFORM || process.platform;
+
 /**
  * A profile's sign-in, read and written the way Claude Code itself does - so
  * moving one into a profile is what a /login there would have done, and every
@@ -65,7 +68,7 @@ function parseStore(text) {
 }
 
 /** Where a profile keeps its tokens, and how to read and write them. */
-export function storeOf(profile, platform = process.platform) {
+export function storeOf(profile, platform = PLATFORM()) {
   const file = path.join(profile.dir, '.credentials.json');
   if (platform !== 'darwin') {
     return {
@@ -133,7 +136,7 @@ const tokenOf = (signin) => signin?.oauth.refreshToken ?? signin?.oauth.accessTo
  * `runsOutAt`, when its refresh token expires. That is fixed at the browser login and no
  * refresh moves it, so every sign-in lapses some weeks on, however much it is used.
  */
-export function signinHealth(profile, platform = process.platform) {
+export function signinHealth(profile, platform = PLATFORM()) {
   let store;
   try { store = storeOf(profile, platform).read(); } catch (err) {
     if (err instanceof Unreadable) return { out: true, runsOutAt: null };
@@ -146,7 +149,7 @@ export function signinHealth(profile, platform = process.platform) {
 }
 
 /** A profile's sign-in: its tokens and its account, or null if it holds none. */
-export function readSignin(profile, platform = process.platform) {
+export function readSignin(profile, platform = PLATFORM()) {
   let store;
   try { store = storeOf(profile, platform).read(); } catch (err) {
     throw err instanceof Unreadable ? new Unreadable(`${profile.shown ?? profile.dir}'s sign-in could not be read`) : err;
@@ -157,7 +160,7 @@ export function readSignin(profile, platform = process.platform) {
 }
 
 /** Put a sign-in into a profile - or, with null, take the one it holds out. */
-export function writeSignin(profile, signin, platform = process.platform) {
+export function writeSignin(profile, signin, platform = PLATFORM()) {
   const store = storeOf(profile, platform);
   let data;
   try { data = store.read() ?? {}; } catch (err) { if (!(err instanceof Unreadable)) throw err; data = {}; }
@@ -178,7 +181,7 @@ export function writeSignin(profile, signin, platform = process.platform) {
  * missing one: the outgoing sign-in is saved first, then the profile takes the
  * incoming one, and only then is the spare emptied.
  */
-export function switchSignin(profile, spare, outgoing, platform = process.platform) {
+export function switchSignin(profile, spare, outgoing, platform = PLATFORM()) {
   return withStorageLock(profile.dir, () => withStorageLock(spare.dir, () => {
     // A profile whose sign-in can no longer be read has nothing to keep: no session there can use it either.
     let current;
