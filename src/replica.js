@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { db, tx, getMeta, setMeta } from './db.js';
 import { DATA_DIR } from './paths.js';
 import { costOf } from './pricing.js';
+import { agentCost } from './providers/pricing.js';
 
 /**
  * Keeping the indexes of trackers on several machines in step.
@@ -142,6 +143,36 @@ export const TABLES = {
   utilization: {
     own: 'config_dir',
     cols: { ts: 'I!', session_id: 'T!', config_dir: 'T', account_uuid: 'T', limit_type: 'T!', pct: 'R!', resets_at: 'I' },
+  },
+  // Other coding agents. A tracker from before them asks for none of these, and
+  // so is sent none (sync.js): their calls would read there as Claude's.
+  agent_accounts: {
+    log: true, key: 'account',
+    cols: {
+      account: 'T!', provider: 'T!', email: 'T', name: 'T', plan: 'T', label: 'T', config_dir: 'T',
+      first_seen: 'I', last_seen: 'I',
+    },
+  },
+  agent_sessions: {
+    log: true, key: 'session_id',
+    cols: {
+      session_id: 'T!', provider: 'T!', first_ts: 'I', last_ts: 'I', cwd: 'T', project: 'T', model: 'T',
+      version: 'T', title: 'T', config_dir: 'T', account: 'T',
+    },
+  },
+  agent_calls: {
+    own: 'config_dir',
+    cols: {
+      call_id: 'T!', provider: 'T!', ts: 'I!', session_id: 'T', model: 'T', input_tokens: 'I!', cached_tokens: 'I!',
+      cache_write: 'I!', output_tokens: 'I!', reasoning_tokens: 'I!', context_tokens: 'I!', config_dir: 'T', account: 'T',
+    },
+  },
+  agent_limits: {
+    own: 'config_dir',
+    cols: {
+      ts: 'I!', session_id: 'T!', provider: 'T!', account: 'T', limit_type: 'T!', window_minutes: 'I', pct: 'R!',
+      resets_at: 'I', status: 'T', config_dir: 'T',
+    },
   },
 };
 
@@ -298,6 +329,48 @@ const IMPORT = {
       r.subscription_type, r.billing_type, r.subscription_at, r.config_dir, r.first_seen, r.last_seen);
     // Records name accounts by email, so a newly named account can claim any of them.
     return r.email && !before?.email ? 0 : null;
+  },
+
+  // Other agents' rows bear on nothing Claude's attribution reads: each returns
+  // null when it stored something, so the dashboards hear of it and no more.
+  agent_calls(r) {
+    const cost = agentCost(r.provider, r.model, r);
+    return stmt(`INSERT INTO agent_calls (call_id, provider, ts, session_id, model, input_tokens, cached_tokens,
+        cache_write, output_tokens, reasoning_tokens, context_tokens, cost_usd, config_dir, account)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(call_id) DO NOTHING`).run(
+      r.call_id, r.provider, r.ts, r.session_id, r.model, r.input_tokens, r.cached_tokens, r.cache_write,
+      r.output_tokens, r.reasoning_tokens, r.context_tokens, cost, r.config_dir, r.account).changes ? null : undefined;
+  },
+
+  agent_limits(r) {
+    return stmt(`INSERT INTO agent_limits (ts, session_id, provider, account, limit_type, window_minutes, pct, resets_at, status, config_dir)
+      VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(session_id, limit_type, ts) DO NOTHING`).run(
+      r.ts, r.session_id, r.provider, r.account, r.limit_type, r.window_minutes, r.pct, r.resets_at, r.status, r.config_dir)
+      .changes ? null : undefined;
+  },
+
+  agent_sessions(r) {
+    const p = (c) => prefer('agent_sessions', c, 'last_ts');
+    return stmt(`INSERT INTO agent_sessions (session_id, provider, first_ts, last_ts, cwd, project, model, version, title, config_dir, account)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(session_id) DO UPDATE SET
+        first_ts = ${least('agent_sessions', 'first_ts')}, last_ts = ${most('agent_sessions', 'last_ts')},
+        cwd = ${p('cwd')}, project = ${p('project')}, model = ${p('model')}, version = ${p('version')}, title = ${p('title')},
+        account = ${p('account')}, config_dir = COALESCE(agent_sessions.config_dir, excluded.config_dir)`).run(
+      r.session_id, r.provider, r.first_ts, r.last_ts, r.cwd, r.project, r.model, r.version, r.title, r.config_dir, r.account)
+      .changes ? null : undefined;
+  },
+
+  agent_accounts(r) {
+    const p = (c) => prefer('agent_accounts', c, 'last_seen');
+    return stmt(`INSERT INTO agent_accounts (account, provider, email, name, plan, label, config_dir, first_seen, last_seen)
+      VALUES (?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(account) DO UPDATE SET
+        email = COALESCE(agent_accounts.email, excluded.email), label = COALESCE(agent_accounts.label, excluded.label),
+        name = ${p('name')}, plan = ${p('plan')}, config_dir = ${p('config_dir')},
+        first_seen = ${least('agent_accounts', 'first_seen')}, last_seen = ${most('agent_accounts', 'last_seen')}`).run(
+      r.account, r.provider, r.email, r.name, r.plan, r.label, r.config_dir, r.first_seen, r.last_seen)
+      .changes ? null : undefined;
   },
 };
 
@@ -470,7 +543,16 @@ export function saveState(id, state) {
   } : null;
   // Which tracker it runs. One that sends no build predates builds; one that
   // sends null runs outside a git checkout, and cannot be compared.
-  const kept = { running, profiles, failover, box: boxOf(state?.box) };
+  const otherAgents = (Array.isArray(state?.otherAgents) ? state.otherAgents : []).slice(0, 100).map((s) => ({
+    provider: clean(s?.provider, 20), providerLabel: clean(s?.providerLabel, 40), sessionId: clean(s?.sessionId, 80),
+    cwd: clean(s?.cwd, 1000), name: clean(s?.name), status: clean(s?.status, 20), lastActivityAt: num(s?.lastActivityAt),
+    startedAt: num(s?.startedAt), profile: clean(s?.profile), accountKey: clean(s?.accountKey, 200), account: clean(s?.account),
+    plan: clean(s?.plan, 40), model: clean(s?.model, 80), modelLabel: clean(s?.modelLabel, 80),
+    recent: { calls: num(s?.recent?.calls) ?? 0, cost: num(s?.recent?.cost) ?? 0, perHour: num(s?.recent?.perHour) ?? 0 },
+    context: obj(s?.context) && num(s.context.tokens) != null ? { tokens: num(s.context.tokens), at: num(s.context.at),
+      model: clean(s.context.model, 80), compactAt: num(s.context.compactAt), perTurn: num(s.context.perTurn) } : null,
+  })).filter((s) => s.provider && s.sessionId);
+  const kept = { running, otherAgents, profiles, failover, box: boxOf(state?.box) };
   if (state && 'build' in state) {
     const b = obj(state.build);
     kept.build = b && clean(b.id, 40) && num(b.at) ? { id: clean(b.id, 40), at: num(b.at) } : { id: null, at: null };
@@ -497,6 +579,7 @@ export function remoteMachines(now = Date.now()) {
       id: r.machine_id, name: r.name ?? r.machine_id, lastSeen: r.last_seen,
       online: !!r.last_seen && now - r.last_seen < ONLINE_MS,
       running: current ? state?.running ?? [] : [],
+      otherAgents: current ? state?.otherAgents ?? [] : [],
       profiles: current ? state?.profiles ?? [] : [],
       failover: current ? state?.failover ?? null : null,
       box: current ? state?.box ?? null : null,

@@ -203,7 +203,8 @@ main {
   height: 10px; border-radius: 5px; overflow: hidden;
   background: var(--track-accent);
 }
-.meter-fill { height: 100%; border-radius: 5px 3px 3px 5px; background: var(--series-1); transition: width .4s ease; }
+/* A span: only a block takes the width and height it is given. */
+.meter-fill { display: block; height: 100%; border-radius: 5px 3px 3px 5px; background: var(--series-1); transition: width .4s ease; }
 .meter.is-warning  .meter-track { background: var(--track-warning); }
 .meter.is-warning  .meter-fill  { background: var(--warning); }
 .meter.is-serious  .meter-track { background: var(--track-serious); }
@@ -518,3 +519,18 @@ body:not(.detail) #cache { display: none !important; }
 .danger-btn { font: inherit; font-size: 12px; font-weight: 600; color: #fff; background: var(--critical); border: 1px solid var(--critical);
   border-radius: 7px; padding: 5px 14px; cursor: pointer; }
 .danger-btn:disabled { opacity: 0.6; cursor: default; }
+
+/* Other coding agents: a badge naming whose a session or account is. */
+.agent-badge {
+  display: inline-block; font-size: 10.5px; font-weight: 600; letter-spacing: .02em; line-height: 1;
+  padding: 3px 6px; border-radius: 4px; margin-right: 6px; vertical-align: 1px;
+  background: var(--track-accent); color: var(--text-primary);
+}
+.agent-badge.is-codex { background: color-mix(in srgb, var(--series-2) 22%, transparent); }
+.agent-badge.is-gemini { background: color-mix(in srgb, var(--series-1) 22%, transparent); }
+.agent-badge.is-qwen { background: color-mix(in srgb, var(--series-3) 22%, transparent); }
+.agent-badge.is-opencode { background: color-mix(in srgb, var(--series-4) 22%, transparent); }
+.agent-badge.is-copilot { background: color-mix(in srgb, var(--series-5) 22%, transparent); }
+.agent-badge.is-goose { background: color-mix(in srgb, var(--series-6) 22%, transparent); }
+.agent-badge.is-kimi { background: color-mix(in srgb, var(--series-7) 22%, transparent); }
+.agents-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; margin-top: 16px; }

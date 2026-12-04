@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { overview, liveSessions, modelBreakdown, windowHistory, inUse, boxes, machinePanel } from './api.js';
+import { agentOverview, agentLive } from './agents.js';
 import { cacheSummary } from './context.js';
 import { getMeta, setMeta } from './db.js';
 import { plan, setFailover, failoverSettings, spares, switchProfile, headroom, MIN_ROOM } from './failover.js';
@@ -357,6 +358,38 @@ function syncMark(sync, now) {
   return parts.join(' ');
 }
 
+/**
+ * Other agents' accounts: each with its limits as the agent last reported
+ * them, and what it used at API prices. Nothing until an agent is found.
+ */
+function agentLines(a, inner, rule, now) {
+  if (!a?.providers?.length) return [];
+  const L = [rule(`OTHER AGENTS · ${a.providers.map((p) => `${p.label} ${money(p.weekCost)} this week`).join(' · ')}`), ''];
+  const using = new Set((a.live ?? []).filter((s) => !s.machine).map((s) => s.accountKey));
+  const elsewhere = new Set((a.live ?? []).filter((s) => s.machine).map((s) => s.accountKey));
+  for (const acc of a.accounts) {
+    const mark = using.has(acc.account) ? `${C.good}●${C.reset}` : elsewhere.has(acc.account) ? `${C.accent}●${C.reset}` : `${C.muted}○${C.reset}`;
+    const out = acc.available.now ? '' : `${C.critical}out until ${clockAt(acc.available.at, now)}${C.reset} `;
+    const stats = `${C.muted}${money(acc.totalCost)} · ${acc.sessions} session${acc.sessions === 1 ? '' : 's'}${C.reset}`;
+    const name = `${mark} ${C.muted}${acc.provider}${C.reset} ${A.bold}${acc.label ?? acc.account}${A.reset} ${out}${acc.plan ? `${C.muted}${acc.plan}${C.reset}` : ''}`;
+    L.push(`  ${padEnd(truncate(name, inner - vlen(stats) - 2), inner - vlen(stats))}${stats}`);
+    const LABEL = 14;
+    const barW = Math.max(6, inner - 4 - LABEL - 6 - 18);
+    for (const l of acc.limits) {
+      const sev = severity(l.percent, l.blocked);
+      const when = l.active ? `resets ${duration(l.resetsInMs)}` : 'idle';
+      L.push(`    ${C.muted}${padEnd(l.label, LABEL)}${C.reset}${meterBar(l.percent, barW, sev.color)} ${sev.color}${String(Math.round(l.percent)).padStart(3)}%${C.reset} ${C.muted}${when}${C.reset}`);
+    }
+    if (!acc.limits.length) L.push(`    ${C.muted}${acc.reportsLimits ? 'no limits reported yet' : `${acc.providerLabel} writes no quota down: use only`}${C.reset}`);
+    L.push('');
+  }
+  for (const u of a.unattributed ?? []) {
+    L.push(`  ${C.muted}${u.providerLabel}: ${u.events.toLocaleString()} calls (${money(u.cost)}) not tied to an account${C.reset}`);
+  }
+  if (a.unattributed?.length) L.push('');
+  return L;
+}
+
 export function startTui({ webUrl, onQuit, service = null }) {
   // The web dashboard's address, clickable where the terminal supports links.
   const url = /^https?:\/\/\S+/.exec(webUrl ?? '')?.[0] ?? null;
@@ -391,9 +424,12 @@ export function startTui({ webUrl, onQuit, service = null }) {
     const focus = picked ?? [...accounts].sort((a, b) => b.totalEvents - a.totalEvents)[0];
     const slow = force || Date.now() - slowAt > 10_000;
     const live = liveSessions();
+    let agents = null;
+    try { agents = { ...agentOverview(), live: agentLive() }; } catch { /* none to show */ }
     data = {
       overview: ov,
       live,
+      agents,
       // Worked out here, not the service's copy: a key pressed here shows at once.
       plan: plan(ov, live),
       boxes: boxes(),
@@ -414,8 +450,8 @@ export function startTui({ webUrl, onQuit, service = null }) {
       return r.json();
     };
     const slow = force || Date.now() - slowAt > 10_000;
-    const [ov, live, bx, machine] = await Promise.all([get('/api/overview'), get('/api/live'), get('/api/box'),
-      state.detail ? get('/api/machine') : null]);
+    const [ov, live, bx, machine, agents] = await Promise.all([get('/api/overview'), get('/api/live'), get('/api/box'),
+      state.detail ? get('/api/machine') : null, get('/api/agents').catch(() => null)]);
     const accounts = ov.accounts;
     const picked = state.accountIdx > 0 ? accounts[state.accountIdx - 1] : null;
     const focus = picked ?? [...accounts].sort((a, b) => b.totalEvents - a.totalEvents)[0];
@@ -425,26 +461,35 @@ export function startTui({ webUrl, onQuit, service = null }) {
       slow ? get(`/api/models?${q({ days: 7, account: picked?.accountUuid })}`) : data.models,
       slow ? (focus ? get(`/api/windows?${q({ account: focus.accountUuid, type: state.windowType, count: 24 })}`) : []) : data.windows,
     ]);
-    data = { overview: ov, live, plan: plan(ov, live), boxes: bx, machine, cache, models, windows, focus };
+    data = { overview: ov, live, agents, plan: plan(ov, live), boxes: bx, machine, cache, models, windows, focus };
     if (slow) slowAt = Date.now();
   }
 
+  /** Claude Code's running sessions and other agents', newest activity first. */
+  function runningRows() {
+    return [...data.live, ...(data.agents?.live ?? [])].sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0));
+  }
+  /** A session's name, and for another agent's, whose it is. */
+  const sessionName = (s, w) => (s.provider
+    ? `${C.muted}${s.provider}${C.reset} ${truncate(s.name || s.sessionId.slice(0, 8), w - s.provider.length - 1)}`
+    : truncate(s.name || s.sessionId.slice(0, 8), w));
+
   /** Running sessions, one line each: account, last activity, recent spend. */
   function runningCompact(L, inner, now) {
-    const shown = data.live.slice(0, 10);
+    const all = runningRows();
+    const shown = all.slice(0, 10);
     for (const s of shown) {
       const busy = s.status === 'busy';
       const dot = busy ? `${C.warning}●${C.reset}` : `${C.muted}○${C.reset}`;
       const ago = s.lastActivityAt ? duration(now - s.lastActivityAt) : '—';
       const burn = s.recent.calls ? `${money(s.recent.cost)}/5m` : '';
       const who = s.account ? `${s.account}${s.background ? ' (bg)' : ''}` : 'unknown account';
-      const name = s.name || s.sessionId.slice(0, 8);
       const tail = `${C.muted}${padEnd(ago, 6)}${C.reset} ${padEnd(burn, 10)}${s.machine ? `${C.muted}on ${s.machine}${C.reset}` : ''}`;
       // The account column gives way to the machine name, not the other way round.
       const whoW = Math.max(12, Math.min(30, inner - 22 - 18 - (s.machine ? s.machine.length + 3 : 0)));
-      L.push(`  ${dot} ${padEnd(truncate(name, 20), 21)}${C.accent}${padEnd(truncate(who, whoW), whoW + 1)}${C.reset}${tail}`);
+      L.push(`  ${dot} ${padEnd(sessionName(s, 20), 21)}${C.accent}${padEnd(truncate(who, whoW), whoW + 1)}${C.reset}${tail}`);
     }
-    if (data.live.length > shown.length) L.push(`    ${C.muted}+${data.live.length - shown.length} more${C.reset}`);
+    if (all.length > shown.length) L.push(`    ${C.muted}+${all.length - shown.length} more${C.reset}`);
   }
 
   /**
@@ -458,31 +503,31 @@ export function startTui({ webUrl, onQuit, service = null }) {
     const extraW = wide ? 1 + AGENTS + RECACHE : 1;
     // The account column gives way to the machine name, not the other way round.
     const whoWidth = (machine) => Math.max(12, Math.min(30, inner - 22 - 14 - extraW - 18 - (machine ? machine.length + 3 : 0)));
-    if (data.live.some((x) => x.context)) {
+    const all = runningRows();
+    if (all.some((x) => x.context)) {
       const w = whoWidth(null);
       L.push(`  ${C.muted}${' '.repeat(23)}${padEnd('', w + 1)}${padEnd('context', 14)}${wide ? `${padEnd('agents', AGENTS)}${padEnd('↻ last hour', RECACHE)}` : ''}${C.reset}`);
     }
-    const shown = data.live.slice(0, 10);
+    const shown = all.slice(0, 10);
     for (const s of shown) {
       const busy = s.status === 'busy';
       const dot = busy ? `${C.warning}●${C.reset}` : `${C.muted}○${C.reset}`;
       const ago = s.lastActivityAt ? duration(now - s.lastActivityAt) : '—';
       const burn = s.recent.calls ? `${money(s.recent.cost)}/5m` : '';
       const who = s.account ? `${s.account}${s.background ? ' (bg)' : ''}` : 'unknown account';
-      const name = s.name || s.sessionId.slice(0, 8);
       const tail = `${C.muted}${padEnd(ago, 6)}${C.reset} ${padEnd(burn, 10)}${s.machine ? `${C.muted}on ${s.machine}${C.reset}` : ''}`;
-      // Context: the figure, and a bar up to where Claude Code compacts.
+      // Context: the figure, and a bar up to where Claude Code compacts (another agent: its model's window).
       const c = s.context;
       const ctx = c ? `${contextColor(c.tokens)}${padEnd(tokens(c.tokens), 5)}${C.reset}${meterBar((c.tokens / c.compactAt) * 100, 8, contextColor(c.tokens))}` : `${C.muted}${padEnd('—', 13)}${C.reset}`;
       const agents = s.agents?.length ? `${C.muted}+${s.agents.length}${C.reset}` : '';
       const re = s.recache?.turns ? `${s.recache.cost >= 10 ? C.serious : C.muted}↻${s.recache.turns} ${money(s.recache.cost)}${C.reset}` : '';
       const extra = wide ? ` ${padEnd(agents, AGENTS)}${padEnd(re, RECACHE)}` : ' ';
       const whoW = whoWidth(s.machine);
-      L.push(`  ${dot} ${padEnd(truncate(name, 20), 21)}${C.accent}${padEnd(truncate(who, whoW), whoW + 1)}${C.reset}${ctx}${extra}${tail}`);
+      L.push(`  ${dot} ${padEnd(sessionName(s, 20), 21)}${C.accent}${padEnd(truncate(who, whoW), whoW + 1)}${C.reset}${ctx}${extra}${tail}`);
       if (s.agents?.length) L.push(truncate(`      ${C.muted}agents: ${agentList(s.agents)}${C.reset}`, inner + 2));
       for (const l of s.leases ?? []) L.push(`      ${leaseLine(l, now)}`);
     }
-    if (data.live.length > shown.length) L.push(`    ${C.muted}+${data.live.length - shown.length} more${C.reset}`);
+    if (all.length > shown.length) L.push(`    ${C.muted}+${all.length - shown.length} more${C.reset}`);
   }
 
   /** Build the frame as an array of lines, each already fitted to `width`. */
@@ -572,14 +617,15 @@ export function startTui({ webUrl, onQuit, service = null }) {
     L.push('');
 
     // ---- running now, each with the account it is billing *right now*
-    const carried = data.live.reduce((a, x) => a + (x.context?.tokens ?? 0), 0);
+    const running = runningRows();
+    const carried = running.reduce((a, x) => a + (x.context?.tokens ?? 0), 0);
     const waiting = (data.boxes ?? []).reduce((a, b) => a + (b.gpu?.jobsWaiting ?? 0) + (b.cpu?.jobsWaiting ?? 0), 0);
-    rule(`RUNNING NOW · ${data.live.length} session${data.live.length === 1 ? '' : 's'}` +
+    rule(`RUNNING NOW · ${running.length} session${running.length === 1 ? '' : 's'}` +
       (state.detail ? (carried ? ` · ${tokens(carried)} context a turn in all` : '')
         : (waiting ? ` · ${waiting} job${waiting === 1 ? '' : 's'} waiting for the GPU or CPU · d for detail` : '')));
     if (state.detail) runningDetail(L, inner, now);
     else runningCompact(L, inner, now);
-    if (!data.live.length) L.push(`  ${C.muted}no Claude Code sessions running${C.reset}`);
+    if (!running.length) L.push(`  ${C.muted}no sessions running${C.reset}`);
     L.push('');
 
     // ---- detail: the shared GPU and CPU pool, and re-written caches
@@ -680,6 +726,9 @@ export function startTui({ webUrl, onQuit, service = null }) {
       }
       L.push('');
     }
+
+    // ---- other agents: Codex, Gemini CLI and the like
+    for (const line of agentLines(data.agents, inner, ruleLine, now)) L.push(line);
 
     // ---- window history
     const typeName = state.windowType === 'five_hour' ? 'Session (5h)' : 'Weekly (7d)';

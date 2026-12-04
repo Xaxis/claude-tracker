@@ -310,6 +310,110 @@ CREATE TABLE IF NOT EXISTS sync_machines (
   state_at   INTEGER
 );
 
+-- Other coding agents - Codex, Gemini CLI and the like (see agents.js and providers/).
+--
+-- Kept apart from Claude's tables on purpose: nothing an agent records is
+-- evidence about a Claude account, and Claude's attribution, windows,
+-- calibration and failover never read these. A tracker from before them
+-- neither has nor is sent them.
+--
+-- One row per API call, keyed '<provider>:<session>:<n>', or '<provider>:<uid>'
+-- where the agent has an id that holds across files. Tokens are split the
+-- way every provider bills them: prompt tokens read fresh, read from a cache
+-- and written to one, and output with its reasoning apart.
+CREATE TABLE IF NOT EXISTS agent_calls (
+  call_id          TEXT PRIMARY KEY,
+  provider         TEXT NOT NULL,
+  ts               INTEGER NOT NULL,
+  session_id       TEXT,
+  model            TEXT,
+  input_tokens     INTEGER NOT NULL DEFAULT 0,
+  cached_tokens    INTEGER NOT NULL DEFAULT 0,
+  cache_write      INTEGER NOT NULL DEFAULT 0,
+  output_tokens    INTEGER NOT NULL DEFAULT 0,
+  reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+  context_tokens   INTEGER NOT NULL DEFAULT 0,   -- the whole prompt this call sent
+  cost_usd         REAL NOT NULL DEFAULT 0,      -- at the provider's list API prices
+  config_dir       TEXT,                         -- the agent's home it was recorded under
+  account          TEXT                          -- '<provider>:<id>', signed into that home
+);
+CREATE INDEX IF NOT EXISTS idx_agent_calls_ts ON agent_calls(ts, provider, cost_usd);
+CREATE INDEX IF NOT EXISTS idx_agent_calls_session ON agent_calls(session_id, ts);
+CREATE INDEX IF NOT EXISTS idx_agent_calls_account ON agent_calls(account, ts, cost_usd);
+
+CREATE TABLE IF NOT EXISTS agent_sessions (
+  session_id TEXT PRIMARY KEY,
+  provider   TEXT NOT NULL,
+  first_ts   INTEGER,
+  last_ts    INTEGER,
+  cwd        TEXT,
+  project    TEXT,
+  model      TEXT,
+  version    TEXT,
+  title      TEXT,
+  config_dir TEXT,
+  account    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_agent_sessions_last ON agent_sessions(last_ts);
+
+CREATE TABLE IF NOT EXISTS agent_accounts (
+  account    TEXT PRIMARY KEY,                 -- '<provider>:<id>'
+  provider   TEXT NOT NULL,
+  email      TEXT,
+  name       TEXT,
+  plan       TEXT,
+  label      TEXT,
+  config_dir TEXT,                             -- the home it was last seen signed into
+  first_seen INTEGER,
+  last_seen  INTEGER
+);
+
+-- What an agent said of its account's limits: a reading (Codex reports how full
+-- each window is with every response) or a refusal. One row per change.
+CREATE TABLE IF NOT EXISTS agent_limits (
+  ts             INTEGER NOT NULL,
+  session_id     TEXT NOT NULL,
+  provider       TEXT NOT NULL,
+  account        TEXT,
+  limit_type     TEXT NOT NULL,
+  window_minutes INTEGER,
+  pct            REAL NOT NULL,                -- 0-100
+  resets_at      INTEGER,                      -- epoch ms
+  status         TEXT,                         -- 'reading' | 'refused'
+  config_dir     TEXT,
+  PRIMARY KEY (session_id, limit_type, ts)
+);
+CREATE INDEX IF NOT EXISTS idx_agent_limits_acct ON agent_limits(account, limit_type, ts);
+
+-- How far each agent's session file has been read, and what reading it needs to
+-- carry on: the session, model and totals a file states once, near its start.
+CREATE TABLE IF NOT EXISTS agent_files (
+  path     TEXT PRIMARY KEY,
+  provider TEXT NOT NULL,
+  size     INTEGER NOT NULL DEFAULT 0,
+  offset   INTEGER NOT NULL DEFAULT 0,
+  mtime    INTEGER NOT NULL DEFAULT 0,
+  state    TEXT
+);
+
+CREATE TRIGGER IF NOT EXISTS agent_sessions_sync_insert AFTER INSERT ON agent_sessions
+BEGIN DELETE FROM sync_dirty WHERE tbl = 'agent_sessions' AND key = NEW.session_id;
+      INSERT INTO sync_dirty (tbl, key) VALUES ('agent_sessions', NEW.session_id); END;
+CREATE TRIGGER IF NOT EXISTS agent_sessions_sync_update AFTER UPDATE ON agent_sessions
+WHEN OLD.first_ts IS NOT NEW.first_ts OR OLD.last_ts IS NOT NEW.last_ts OR OLD.cwd IS NOT NEW.cwd
+  OR OLD.project IS NOT NEW.project OR OLD.model IS NOT NEW.model OR OLD.version IS NOT NEW.version
+  OR OLD.title IS NOT NEW.title OR OLD.config_dir IS NOT NEW.config_dir OR OLD.account IS NOT NEW.account
+BEGIN DELETE FROM sync_dirty WHERE tbl = 'agent_sessions' AND key = NEW.session_id;
+      INSERT INTO sync_dirty (tbl, key) VALUES ('agent_sessions', NEW.session_id); END;
+CREATE TRIGGER IF NOT EXISTS agent_accounts_sync_insert AFTER INSERT ON agent_accounts
+BEGIN DELETE FROM sync_dirty WHERE tbl = 'agent_accounts' AND key = NEW.account;
+      INSERT INTO sync_dirty (tbl, key) VALUES ('agent_accounts', NEW.account); END;
+CREATE TRIGGER IF NOT EXISTS agent_accounts_sync_update AFTER UPDATE ON agent_accounts
+WHEN OLD.email IS NOT NEW.email OR OLD.name IS NOT NEW.name OR OLD.plan IS NOT NEW.plan OR OLD.label IS NOT NEW.label
+  OR OLD.config_dir IS NOT NEW.config_dir OR OLD.first_seen IS NOT NEW.first_seen OR OLD.last_seen IS NOT NEW.last_seen
+BEGIN DELETE FROM sync_dirty WHERE tbl = 'agent_accounts' AND key = NEW.account;
+      INSERT INTO sync_dirty (tbl, key) VALUES ('agent_accounts', NEW.account); END;
+
 -- Profiles signed into another account because theirs ran low (see failover.js).
 DROP TABLE IF EXISTS failovers;
 CREATE TABLE IF NOT EXISTS switches (

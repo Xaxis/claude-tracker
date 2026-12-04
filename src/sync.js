@@ -123,7 +123,9 @@ export function openLink({ input, output, serial, admit = () => null, onRows = (
     if (!link.peer) return fail('asked for rows before saying hello');
     wants = {};
     for (const t of Object.keys(TABLES)) {
-      const c = msg.cursors?.[t];
+      // Only what the peer asked for: a tracker from before a table has nowhere to put its rows.
+      if (!msg.cursors || !(t in msg.cursors)) continue;
+      const c = msg.cursors[t];
       wants[t] = Number.isSafeInteger(c) && c >= 0 ? c : 0;
     }
     pump();
@@ -169,6 +171,7 @@ export function openLink({ input, output, serial, admit = () => null, onRows = (
       do {
         again = false;
         for (const tbl of Object.keys(TABLES)) {
+          if (!(tbl in wants)) continue;
           for (;;) {
             const b = await serial(() => exportBatch(tbl, wants[tbl], { peer: link.peer.id }));
             if (!b || link.closed) break;

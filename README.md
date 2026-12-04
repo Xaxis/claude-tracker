@@ -13,6 +13,11 @@ It also shows what each running session carries into every turn, which jobs
 are waiting for a machine's shared GPU or CPU pool, and how much of your spend
 goes to re-writing prompt caches that lapsed.
 
+Sessions of other coding agents - OpenAI's Codex, Google's Gemini CLI, Qwen
+Code, opencode, GitHub's Copilot CLI, Goose and Kimi Code - are followed beside
+Claude's: their calls and spend, the limits they report, who is signed in, and
+which are running now.
+
 Everything stays on your machine unless you sync it with another of yours,
 over ssh. There are no dependencies, no API calls, and no network access beyond
 a loopback HTTP server you start yourself - and Slack, if you set it up.
@@ -77,6 +82,7 @@ Run it from any directory once linked:
 | `claude-tracker serve --no-tui` | web only, good for leaving running |
 | `claude-tracker status` | one-shot summary — fine for a shell prompt |
 | `claude-tracker sessions` | what is running, the context each carries, who waits for the GPU or CPU |
+| `claude-tracker agents` | other coding agents - Codex, Gemini CLI and the rest: their limits, sessions and spend |
 | `claude-tracker machine` | what uses this machine: cores, memory and jobs by project, and why jobs wait |
 | `claude-tracker priority my-app high` | who goes first on the shared CPU pool: high, normal, low or paused |
 | `claude-tracker run-next 12345` | start one waiting job before all the others |
@@ -718,6 +724,74 @@ machine on an older or newer one is named at the top of both dashboards and in
 `claude-tracker sync`, with what updates it: `git pull` in its claude-tracker
 checkout, then `claude-tracker service install`.
 
+### Other coding agents: Codex, Gemini CLI and the rest
+
+Plenty of people run another agent beside Claude Code. The tracker finds them
+the same way it finds Claude's profiles, and needs nothing set up:
+
+| Agent | Where it looks | What it reads |
+|---|---|---|
+| Codex | `~/.codex`, any `~/.codex-*`, `CODEX_HOME` | each session's rollout under `sessions/` and `archived_sessions/` |
+| Gemini CLI | `~/.gemini`, `GEMINI_CLI_HOME` | each session's record under `tmp/<project>/chats/` |
+| Qwen Code | `~/.qwen`, `QWEN_HOME`, `QWEN_RUNTIME_DIR` | each session under `projects/<folder>/chats/`, and its usage ledger under `usage/` |
+| opencode | `~/.local/share/opencode`, `OPENCODE_DB` | its `opencode.db` |
+| Copilot CLI | `~/.copilot`, `COPILOT_HOME` | its `session-store.db` |
+| Goose | `~/.local/share/goose`, `GOOSE_PATH_ROOT` | its `sessions/sessions.db` |
+| Kimi Code | `~/.kimi-code`, `KIMI_CODE_HOME` | each session's `wire.jsonl` under `sessions/` |
+
+`XDG_DATA_HOME` moves opencode's and Goose's as it does theirs. Databases are
+opened read-only.
+
+For each one it shows:
+
+- **Every call and what it would cost** at the list API prices of whoever
+  makes the model (GPT at OpenAI's, Gemini at Google's, Qwen at Alibaba's, Kimi
+  at Moonshot's, Claude at Anthropic's, whichever agent served it) - like
+  Claude's figures, a common unit, not your bill. A call is counted once
+  however often it is read: a fork's or a branch's copy of its parent's calls,
+  and a call both in a session and in an agent's own ledger, are the same call.
+- **Limits, exactly, where the agent reports them.** Codex hands its account's
+  five-hour and weekly windows, as used percentages with their reset times, to
+  every session along with every response; the tracker shows those bars as
+  `exact`, says when an account is out and until when, and notifies at 80%,
+  95% and full. No other agent writes its quota down, so their accounts show
+  their use and not a bar.
+- **Who is signed in**, where the agent says: Codex's ChatGPT account, email
+  and plan (or which API key); Gemini CLI's Google account; Copilot CLI's GitHub
+  user; how Qwen Code signs in. Calls are counted to the account signed into the
+  home they ran under - for Codex, the account a session began under, once that
+  account has been seen here. Several homes (`CODEX_HOME=~/.codex-work codex`)
+  are several accounts, as with Claude. opencode, Goose and Kimi Code name no
+  one, so their home stands for the account.
+- **Which sessions are running**, in the same list as Claude's, marked with the
+  agent's name: the account, the model, what the session carries into a turn
+  against the model's window, and its last five minutes' spend. Their processes
+  count as theirs in the This machine panel.
+
+What each cannot tell, and so the tracker does not either:
+
+- **Gemini CLI** keeps no record of the calls it makes for itself (choosing a
+  model, compressing history), so its spend reads slightly low, and deletes
+  sessions after 30 days.
+- **Qwen Code** writes no cache writes down; they are priced as fresh input.
+- **Codex** keeps its windows per limit family; a turn paused for your approval
+  does not show as waiting. A sign-in kept in the system keyring leaves no
+  `auth.json` to say who it is.
+- **Copilot CLI** is closed source: its database is read as others who read
+  real ones found it, and Copilot's own premium-request charge is not shown.
+- **opencode** signs into many providers at once and names none of them.
+- **Goose** before July 2026 kept only running totals: those sessions are not
+  counted.
+
+`claude-tracker agents` lists all of it; `claude-tracker label codex:… "work"`
+names an account. Synced machines exchange it as they do Claude's - a machine on
+a tracker from before this is sent none of it, so its own figures stay
+Claude's alone.
+
+None of it is mixed into Claude's numbers: an agent's call never counts toward
+a Claude account's windows, ceiling, failover or totals. Driving sessions from
+Slack and from a local service is still Claude Code's alone.
+
 ### The shared GPU and CPU pool
 
 On a machine where claude-core's `gpu` and `heavy` lease commands
@@ -1026,7 +1100,11 @@ to every account on the plan.
 
 Everything stays on this machine, unless you sync it: then the index is copied
 to the machines you added, over ssh, and theirs to this one. The tracker reads
-Claude Code's transcripts and config files. It reads and moves sign-ins only to fail over, between profiles on the same machine, never anywhere else. `statusline install` edits only the
+Claude Code's transcripts and config files, and other agents' session files.
+Of their sign-ins it reads only who is signed in - Codex's account, email and
+plan from the identity in its `auth.json`, Gemini CLI's active Google account,
+Copilot CLI's GitHub user, which way Qwen Code signs in, the names of the
+providers opencode is signed into - and never copies, moves or sends a token. It reads and moves sign-ins only to fail over, between profiles on the same machine, never anywhere else. `statusline install` edits only the
 `statusLine` key of each profile's `settings.json`, after writing a backup.
 From the jobs holding or waiting for the GPU and CPU pool, it reads
 `/proc/<pid>/environ` - your own processes only - for two variables,
@@ -1080,6 +1158,8 @@ depend on your own usage history.
 | `src/director.js` | the local API a service drives sessions through, the events it hears, and your key's reach to synced machines |
 | `src/signin.js` | a profile's sign-in, read and moved the way Claude Code keeps it |
 | `src/billing.js` | projects the subscription cycle from its start date |
+| `src/agents.js` | other coding agents' sessions: reading, storing, running now, and what the dashboards show of them |
+| `src/providers/` | each agent's own ways (Codex, Gemini CLI, Qwen Code, opencode, Copilot CLI, Goose, Kimi Code): its homes, files, sign-in and processes, and its models' prices |
 | `src/api.js` | aggregation for both dashboards |
 | `src/context.js` | what each session carries per turn, and caches re-written after a pause |
 | `src/box.js` | the shared GPU lease and CPU pool, each job named by its session |

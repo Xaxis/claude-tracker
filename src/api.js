@@ -19,6 +19,7 @@ import { readConfig as slackConfig, bridgeStatus } from './bridge.js';
 import { machineView, startSampler, sampleNow } from './machine.js';
 import { storageView, startSurveys, survey } from './storage.js';
 import { cleanupState } from './cleanup.js';
+import { agentState, agentSessionsForSampler } from './agents.js';
 
 const UNATTRIBUTED = '__unattributed__';
 
@@ -567,14 +568,18 @@ export function boxPanel(now = Date.now(), entries = null) {
   return boxView(boxState(now), (id) => names.get(id) ?? null, placeName);
 }
 
-/** Running Claude sessions as the machine sampler and the storage survey want them. */
+/** Running sessions - Claude's and other agents' - as the machine sampler and the storage survey want them. */
 function runningSessions() {
   // Where each last worked, as its transcript said with its latest call: a session started in
   // ~/Projects that went on into one repository is that repository's.
   const latest = db().prepare('SELECT cwd FROM sessions WHERE session_id IN (?, ?) AND cwd IS NOT NULL ORDER BY last_ts DESC LIMIT 1');
-  return [...runningEntries()].map(({ s }) => ({ sessionId: s.sessionId, parkedJobId: s.parkedJobId ?? null, pid: s.pid,
+  const claude = [...runningEntries()].map(({ s }) => ({ sessionId: s.sessionId, parkedJobId: s.parkedJobId ?? null, pid: s.pid,
     cwd: s.cwd, workDir: latest.get(s.sessionId, s.parkedJobId ?? s.sessionId)?.cwd ?? null,
     name: s.name ?? null, status: s.status ?? null }));
+  // Other agents' sessions too, so their processes count as theirs rather than as leftovers.
+  let agents = [];
+  try { agents = agentSessionsForSampler(); } catch { /* none to add */ }
+  return [...claude, ...agents];
 }
 
 /** A session's name from any id it goes by, among the running ones. */
@@ -642,7 +647,7 @@ export function profileStates() {
 export function localState() {
   const f = failoverSummary();
   return {
-    running: localSessions(), profiles: profileStates(), box: boxPanel(), build: build(),
+    running: localSessions(), otherAgents: agentState(), profiles: profileStates(), box: boxPanel(), build: build(),
     failover: {
       mode: f.mode, at: f.at, best: f.plan?.best ? { label: f.plan.best.label, room: f.plan.best.room } : null,
       entries: (f.plan?.entries ?? []).map((e) => ({

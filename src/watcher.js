@@ -3,6 +3,7 @@ import path from 'node:path';
 import { discoverProfiles, HOME } from './paths.js';
 import { profileAccount, observeAccount } from './accounts.js';
 import { LIVE_DIR } from './live.js';
+import { agentWatchTargets, isAgentPath, observeAgentAccounts } from './agents.js';
 
 /**
  * Live watching.
@@ -87,8 +88,12 @@ export function startWatcher({ onChange }) {
   let profileKey = '';
   const attach = () => {
     profiles = discoverProfiles();
+    let agents = [];
+    try { agents = agentWatchTargets().filter((t) => fs.existsSync(t.dir)); } catch { /* no agents to watch */ }
     // A profile Claude has only opened has no projects/ to watch yet: watched again once it has.
-    const key = profiles.map((p) => `${p.dir}${fs.existsSync(p.projectsDir) ? '' : '?'}`).join('|');
+    // An agent's folder for its sessions appears with its first one, and is watched from then.
+    const key = profiles.map((p) => `${p.dir}${fs.existsSync(p.projectsDir) ? '' : '?'}`)
+      .concat(agents.map((t) => `${t.dir}${t.recursive ? '/**' : ''}`)).join('|');
     if (key === profileKey) return;
     const isNew = profileKey !== '';
     profileKey = key;
@@ -110,13 +115,23 @@ export function startWatcher({ onChange }) {
         });
       }
     }
+    // Other agents' session files: each agent says where they are written.
+    for (const t of agents) {
+      tryWatch(t.dir, { recursive: !!t.recursive }, (_e, name) => {
+        if (!name) return;
+        const file = path.join(t.dir, String(name));
+        if (isAgentPath(file)) schedule('agent', file);
+      });
+    }
+
     // Exact utilization, dropped by the status line on every render.
     try { fs.mkdirSync(LIVE_DIR, { recursive: true }); } catch { /* read-only data dir */ }
     tryWatch(LIVE_DIR, {}, (_e, name) => { if (name && String(name).endsWith('.json')) schedule('live'); });
 
-    // A new ~/.claude-* directory is a new account to track.
+    // A new ~/.claude-* directory is a new account to track; a new ~/.codex or
+    // ~/.gemini, a new agent.
     tryWatch(HOME, {}, (_e, name) => {
-      if (name && String(name).startsWith('.claude') && !String(name).includes('.json')) attach();
+      if (name && /^\.(?:claude|codex|gemini|qwen|copilot|kimi-code)/.test(String(name)) && !String(name).includes('.json')) attach();
     });
     checkAccounts(profiles);
     if (isNew) schedule('profiles-changed');
@@ -128,7 +143,10 @@ export function startWatcher({ onChange }) {
   // ACCOUNT_POLL_MS even if the OS drops the event, a heartbeat keeps "last
   // active" and burn rates moving in quiet periods, and a rescan picks up
   // profiles and files the watches missed.
-  const accountPoll = setInterval(() => checkAccounts(profiles), ACCOUNT_POLL_MS);
+  const accountPoll = setInterval(() => {
+    checkAccounts(profiles);
+    try { if (observeAgentAccounts()) schedule('account-switch'); } catch { /* an agent's sign-in unreadable now */ }
+  }, ACCOUNT_POLL_MS);
   const heartbeat = setInterval(() => schedule('heartbeat'), HEARTBEAT_MS);
   const rescan = setInterval(attach, RESCAN_MS);
 

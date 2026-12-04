@@ -16,6 +16,7 @@ import { closeDb } from './db.js';
 import { importMark, remoteMachines } from './replica.js';
 import { DATA_DIR, DB_PATH } from './paths.js';
 import { tokenIn } from './screen.js';
+import { ingestAgents, isAgentPath, repriceAgents, agentsChanged, agentOverview, agentLive, agentModels, agentSessions, setAgentLabel } from './agents.js';
 
 const C = {
   reset: '\x1b[0m', dim: '\x1b[2m', bold: '\x1b[1m',
@@ -88,7 +89,10 @@ async function refresh({ quiet = false, force = false, reattribute = 'recent' } 
   const live = ingestLive();
   invalidateCaches(reattribute === 'all', [res.minNewTs, a.minChangedTs, importedSince()], [live.oldest]);
   calibrateAll();
-  return { ...res, ms: Date.now() - t0 };
+  // Other agents' sessions: read apart from Claude's, and never a reason for the above to fail.
+  let agents = null;
+  try { repriceAgents(); agents = await ingestAgents({ force }); } catch (err) { if (!quiet) console.error(`agents: ${err.message}`); }
+  return { ...res, agents, ms: Date.now() - t0 };
 }
 
 /**
@@ -104,7 +108,11 @@ async function fastRefresh(paths = []) {
   const a = attributeEvents({ since: Date.now() - 10 * 60_000, includeNull: false });
   const live = ingestLive();
   invalidateCaches(false, [r.minNewTs, a.minChangedTs, importedSince()], [live.oldest]);
-  return { ...r, attributed: a.changed, exact: live.samples, ms: Date.now() - t0 };
+  // Another agent's session file is read only when one of them changed.
+  let agents = null;
+  const theirs = paths.filter(isAgentPath);
+  if (theirs.length) { try { agents = await ingestAgents({ paths: theirs }); } catch { /* read again on the next change or rescan */ } }
+  return { ...r, agents, attributed: a.changed, exact: live.samples, ms: Date.now() - t0 };
 }
 
 /**
@@ -114,6 +122,7 @@ async function fastRefresh(paths = []) {
  * among them.
  */
 function afterSync(since, calls = null) {
+  agentsChanged();
   if (since == null || !Number.isFinite(since)) return;
   placeRecords();
   attributeSessions();
@@ -190,6 +199,7 @@ function cmdStatus() {
     if (value) console.log(`    ${pad('This period', 14)} ${value}`);
     console.log();
   }
+  agentAccountLines();
   const plans = o.accounts.filter((a) => a.plan?.usd > 0);
   if (plans.length) {
     console.log(`  ${c.dim}Plans: ${money(plans.reduce((x, a) => x + a.plan.usd, 0))} a month across ${plans.length} account${plans.length === 1 ? '' : 's'}`
@@ -206,6 +216,8 @@ function cmdStatus() {
   } else {
     console.log(`  ${c.red}Every account is refused right now.${c.reset}`);
   }
+  const others = agentLive();
+  if (others.length) console.log(`  ${c.cyan}${others.length}${c.reset} ${c.dim}other agent session${others.length === 1 ? '' : 's'} running now · claude-tracker agents${c.reset}`);
   if (live.length) {
     const carried = live.reduce((a, s) => a + (s.context?.tokens ?? 0), 0);
     const waiting = boxes().reduce((a, b) => a + (b.gpu?.jobsWaiting ?? 0) + (b.cpu?.jobsWaiting ?? 0), 0);
@@ -237,7 +249,9 @@ function cmdSessions() {
     const note = skewNote(m.name, versionOf(m.build));
     if (note) console.log(`  ${c.yellow}!${c.reset} ${note}\n`);
   }
-  if (!live.length) console.log(`  ${c.dim}no Claude Code sessions running${c.reset}`);
+  const others = agentLive(now);
+  if (!live.length && !others.length) console.log(`  ${c.dim}no sessions running${c.reset}`);
+  for (const s of others) agentSessionLine(s);
   for (const s of live) {
     const dot = s.status === 'busy' ? `${c.yellow}●${c.reset}` : `${c.gray}○${c.reset}`;
     const x = s.context;
@@ -273,6 +287,62 @@ function cmdSessions() {
         console.log(`  ${c.dim}last hour: ${parts.join(' · ')}${c.reset}`);
       }
     }
+  }
+  console.log();
+}
+
+/** One running session of another agent: whose, the account, its context and recent spend. */
+function agentSessionLine(s) {
+  const dot = s.status === 'busy' ? `${c.yellow}●${c.reset}` : `${c.gray}○${c.reset}`;
+  const x = s.context;
+  const ctx = x ? `${ctxColor(x.tokens)}${pad(tokens(x.tokens), 5)}${c.reset} ${c.dim}${pad(`${money(x.perTurn)}/turn`, 11)}${c.reset}` : `${c.dim}${pad('—', 17)}${c.reset}`;
+  const name = `${s.provider} ${s.name || s.sessionId.slice(0, 8)}`.slice(0, 22);
+  console.log(`  ${dot} ${pad(name, 23)}${pad((s.account ?? 'unknown account').slice(0, 30), 31)}${ctx} ` +
+    `${c.dim}${s.modelLabel ?? ''}${s.recent?.calls ? ` · ${money(s.recent.cost)}/5m` : ''}${s.machine ? `  on ${s.machine}` : ''}${c.reset}`);
+}
+
+/** Each other agent's account: its limits as last reported, and its use at API prices. */
+function agentAccountLines(now = Date.now()) {
+  const a = agentOverview(now);
+  for (const acc of a.accounts) {
+    const out = acc.available.now ? '' : ` ${c.red}out until ${new Date(acc.available.at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}${c.reset}`;
+    console.log(`${c.gray}○${c.reset} ${c.dim}${acc.providerLabel}${c.reset} ${c.bold}${acc.label ?? acc.account}${c.reset}${out}${acc.plan ? ` ${c.dim}${acc.plan}${c.reset}` : ''}  ${c.dim}${money(acc.totalCost)} tracked · ${acc.sessions} session${acc.sessions === 1 ? '' : 's'}${c.reset}`);
+    for (const l of acc.limits) {
+      const state = l.active ? `resets in ${duration(l.resetsInMs)}` : `${c.dim}idle${c.reset}`;
+      console.log(`    ${pad(l.label, 14)} ${bar(l.percent)} ${pad(l.percent.toFixed(0) + '%', 5)} ${pad(state, 22)} ${c.dim}as of ${duration(now - l.exactAt)} ago${c.reset}${l.blocked ? ` ${c.red}LIMIT HIT${c.reset}` : ''}`);
+    }
+    console.log();
+  }
+  for (const u of a.unattributed) console.log(`  ${c.dim}${u.providerLabel}: ${u.events.toLocaleString()} calls (${money(u.cost)}) not tied to an account.${c.reset}`);
+  return a;
+}
+
+/** Other coding agents: where each keeps its sessions, accounts and limits, what runs, where the spend went. */
+function cmdAgents(flags) {
+  const days = Number(flags.days ?? 7);
+  const now = Date.now();
+  if (flags.json) {
+    console.log(JSON.stringify({ ...agentOverview(now), live: agentLive(now), models: agentModels(days), sessions: agentSessions(20) }, null, 2));
+    return;
+  }
+  const a = agentOverview(now);
+  console.log(`\n${c.bold}Other agents${c.reset} ${c.dim}· at their providers' API prices${c.reset}\n`);
+  if (!a.providers.length) {
+    console.log(`  ${c.dim}None found. Codex, Gemini CLI, Qwen Code, opencode, Copilot CLI, Goose and Kimi Code are read when present (see README).${c.reset}\n`);
+    return;
+  }
+  for (const p of a.providers) {
+    console.log(`  ${c.bold}${p.label}${c.reset} ${c.dim}${p.vendor !== p.label ? `${p.vendor} · ` : ''}${p.homes.join(', ') || 'synced from another machine'} · ${p.events.toLocaleString()} call${p.events === 1 ? '' : 's'} · ${money(p.dayCost)} today · ${money(p.weekCost)} this week · ${money(p.cost)} in all${c.reset}`);
+  }
+  console.log();
+  agentAccountLines(now);
+  const live = agentLive(now);
+  console.log(`${c.bold}Running now${c.reset} ${c.dim}· ${live.length} session${live.length === 1 ? '' : 's'}${c.reset}`);
+  for (const s of live) agentSessionLine(s);
+  const models = agentModels(days);
+  if (models.length) {
+    console.log(`\n${c.bold}By model${c.reset} ${c.dim}· last ${days} days${c.reset}`);
+    for (const m of models) console.log(`  ${pad(`${m.provider} ${m.label}`, 30)} ${pad(money(m.cost), 10)} ${c.dim}${m.events.toLocaleString()} call${m.events === 1 ? '' : 's'}${c.reset}`);
   }
   console.log();
 }
@@ -336,9 +406,10 @@ function cmdLabel(rest) {
     process.exitCode = 1;
     return;
   }
-  const uuid = setLabel(prefix, words.join(' '));
+  // A Claude account by its UUID, else another agent's by its key ("codex:…") or email.
+  const uuid = setLabel(prefix, words.join(' ')) ?? setAgentLabel(prefix, words.join(' '));
   if (!uuid) {
-    console.error(`No account starts with "${prefix}". Run: claude-tracker accounts`);
+    console.error(`No account starts with "${prefix}". Run: claude-tracker accounts, or claude-tracker agents --json`);
     process.exitCode = 1;
     return;
   }
@@ -1136,6 +1207,7 @@ ${c.bold}claude-tracker${c.reset} — local usage and rate-limit tracking for Cl
   ${c.bold}tui${c.reset}                         terminal dashboard alone, no HTTP server
   ${c.bold}status${c.reset}                      one-shot limit status for every account
   ${c.bold}sessions${c.reset}                    what is running, its context a turn, who waits for the GPU or CPU
+  ${c.bold}agents${c.reset} [--days N] [--json]   other coding agents (Codex, Gemini CLI, ...): limits, sessions, spend
   ${c.bold}machine${c.reset} [--all] [--json]     what uses this machine: cores, memory, jobs and waits, by project
   ${c.bold}priority${c.reset} [<project> <tier>]   who goes first: high, normal, low or paused (the owner's to set)
   ${c.bold}run-next${c.reset} <pid>                start one waiting job before the rest
@@ -1144,7 +1216,7 @@ ${c.bold}claude-tracker${c.reset} — local usage and rate-limit tracking for Cl
   ${c.bold}ingest${c.reset} [--force]            read new transcript data
   ${c.bold}accounts${c.reset}                    list discovered accounts
         ${c.dim}export [file.csv]${c.reset}         every account as a spreadsheet (Downloads by default)
-  ${c.bold}label${c.reset} <uuid-prefix> <name>  give an account a readable name
+  ${c.bold}label${c.reset} <uuid-prefix> <name>  give an account a readable name (another agent's: its key or email)
   ${c.bold}models${c.reset} [--days N]           per-model usage breakdown
   ${c.bold}verify${c.reset}                      check the window model against observed resets
   ${c.bold}where${c.reset}                       print data locations
@@ -1216,6 +1288,7 @@ export async function runCli(argv) {
       case 'slack': await cmdSlack(rest[1] ?? 'status', flags); break;
       case 'models': await refresh({ quiet: true }); cmdModels(Number(flags.days ?? 30)); break;
       case 'sessions': await refresh({ quiet: true }); cmdSessions(); break;
+      case 'agents': await refresh({ quiet: true }); cmdAgents(flags); break;
       case 'verify': await refresh({ quiet: true }); cmdVerify(); break;
       case 'machine': await cmdMachine(flags); break;
       case 'priority': cmdPriority(rest.slice(1), flags); break;

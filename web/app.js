@@ -738,26 +738,37 @@ function renderFailover(ov) {
 
 /* --- sessions ------------------------------------------------------------- */
 
-function renderLive(rows, waiting = 0) {
+/** A badge naming the agent a session or account is, for any but Claude Code's. */
+function agentBadge(s) {
+  return el('span', `agent-badge is-${s.provider}`, s.providerLabel ?? s.provider);
+}
+
+function renderLive(claude, waiting = 0, agents = []) {
   const host = $('#live-sessions');
   host.textContent = '';
+  // Claude Code's sessions and other agents', newest activity first.
+  const rows = [...claude, ...agents].sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0));
   const busy = rows.filter((r) => r.status === 'busy').length;
   // With detail off, jobs waiting for the GPU or CPU still get a word.
   const wait = !state.detail && waiting ? ` · ${waiting} job${waiting === 1 ? '' : 's'} waiting for the GPU or CPU` : '';
-  $('#live-count').textContent = rows.length ? `${rows.length} running · ${busy} busy${wait}` : '';
-  if (!rows.length) { host.append(el('p', 'empty', 'No Claude Code sessions running.')); return; }
+  const others = agents.length ? ` · ${agents.length} other agent${agents.length === 1 ? '' : 's'}` : '';
+  $('#live-count').textContent = rows.length ? `${rows.length} running · ${busy} busy${others}${wait}` : '';
+  if (!rows.length) { host.append(el('p', 'empty', 'No sessions running.')); return; }
   for (const s of rows) {
     const row = el('div', 'row');
     const main = el('div', 'row-main');
     const title = el('div', 'row-title');
     const dot = el('span', `status-dot ${s.status === 'busy' ? 'is-busy' : ''}`);
-    title.append(dot, document.createTextNode(' ' + (s.name || s.sessionId.slice(0, 8))));
+    title.append(dot, document.createTextNode(' '));
+    if (s.provider) title.append(agentBadge(s));
+    title.append(document.createTextNode(s.name || s.sessionId.slice(0, 8)));
     main.append(title);
     // The account this session is billing right now - per session, since a
     // background job can keep an account the rest of its profile has left.
     const who = s.account ? `${s.account}${s.background ? ' · background' : ''}` : 'unknown account';
+    const model = s.provider && s.modelLabel ? `${s.modelLabel} · ` : '';
     const where = s.machine ? `${s.machine} · ` : '';
-    main.append(el('div', 'row-sub', `${who} · ${where}${(s.cwd ?? '').replace(/^\/(Users|home)\/[^/]+/, '~')}`));
+    main.append(el('div', 'row-sub', `${who} · ${model}${where}${(s.cwd ?? '').replace(/^\/(Users|home)\/[^/]+/, '~')}`));
     row.append(main);
     const val = el('div', 'row-value');
     const ago = el('span', 'ago');
@@ -786,7 +797,8 @@ function sessionDetail(s) {
     const fill = el('span');
     fill.style.width = `${Math.min(100, (c.tokens / c.compactAt) * 100)}%`;
     bar.append(fill);
-    bar.title = `${c.tokens.toLocaleString()} tokens re-read every turn, about ${money(c.perTurn)} a turn. Claude Code compacts at about ${tokens(c.compactAt)}.`;
+    bar.title = `${c.tokens.toLocaleString()} tokens re-read every turn, about ${money(c.perTurn)} a turn. `
+      + (s.provider ? `The model's window is ${tokens(c.compactAt)}.` : `Claude Code compacts at about ${tokens(c.compactAt)}.`);
     out.push(bar);
     const parts = [`${tokens(c.tokens)} context a turn · ${money(c.perTurn)} to re-read`];
     if (s.agents?.length) parts.push(`${s.agents.length} agent${s.agents.length === 1 ? '' : 's'} at work: ${agentList(s.agents)}`);
@@ -1871,6 +1883,112 @@ function renderSessions(rows, accounts) {
   }
 }
 
+/* --- other agents --------------------------------------------------------- */
+
+/**
+ * Codex, Gemini CLI and the like: each account with its limits as the agent
+ * last reported them, and what it has used at the provider's API prices.
+ * Hidden until an agent is found on some machine.
+ */
+function renderAgents(a) {
+  const panel = $('#agents');
+  panel.hidden = !a?.providers?.length;
+  if (panel.hidden) return;
+  const host = $('#agent-accounts');
+  host.textContent = '';
+  const now = a.now ?? Date.now();
+  const inUseBy = new Map();
+  for (const s of a.live ?? []) if (s.accountKey) inUseBy.set(s.accountKey, [...(inUseBy.get(s.accountKey) ?? []), s.machine ?? null]);
+  for (const acc of a.accounts) {
+    const where = [...new Set(inUseBy.get(acc.account) ?? [])];
+    const card = el('div', `account${where.includes(null) ? ' is-current' : ''}`);
+    const head = el('div', 'account-head');
+    const idBox = el('div', 'row-main');
+    const name = el('div', 'account-name');
+    name.append(agentBadge(acc), document.createTextNode(acc.label ?? acc.account));
+    idBox.append(name);
+    const meta = [];
+    if (acc.plan) meta.push(acc.plan);
+    meta.push(`${acc.sessions} session${acc.sessions === 1 ? '' : 's'}`);
+    meta.push(`${money(acc.totalCost)} tracked`);
+    if (acc.dayCost) meta.push(`${money(acc.dayCost)} today`);
+    idBox.append(el('div', 'account-meta', meta.join(' · ')));
+    head.append(idBox);
+    const pills = el('div', 'pills');
+    for (const m of where) {
+      const pill = el('span', `pill now ${m === null ? 'here' : 'elsewhere'}`);
+      pill.append(el('span', 'dot', '●'), document.createTextNode(` ${m ?? 'in use'}`));
+      pills.append(pill);
+    }
+    if (!acc.available.now) pills.append(el('span', 'pill blocked', `out until ${clock(acc.available.at)}`));
+    if (pills.childNodes.length) head.append(pills);
+    card.append(head);
+    for (const l of acc.limits) {
+      const foot = l.active ? `resets in ${duration(l.resetsInMs)}` : 'idle — next request opens a new window';
+      const m = meter({ label: l.label, percent: l.percent, blocked: l.blocked, foot });
+      if (l.confidence === 'exact') {
+        const tag = el('span', 'exact-tag', 'exact');
+        tag.title = `Reported by ${acc.providerLabel} ${duration(now - l.exactAt)} ago`;
+        m.querySelector('.meter-name').append(tag);
+      }
+      m.dataset.resetAt = l.end ?? '';
+      m.dataset.active = l.active ? '1' : '';
+      card.append(m);
+    }
+    if (!acc.limits.length) card.append(el('div', 'limit-note', acc.reportsLimits
+      ? `${acc.providerLabel} has reported no limits for this account yet`
+      : `${acc.providerLabel} writes no quota down, so only its use is shown`));
+    if (acc.home) card.append(el('div', 'limit-note', `${acc.machine ? `${acc.machine} · ` : ''}${acc.home}`));
+    host.append(card);
+  }
+  if (!a.accounts.length) host.append(el('p', 'empty', 'No one signed in yet.'));
+  const notes = a.providers.map((p) => `${p.label} ${money(p.weekCost)} this week`);
+  for (const u of a.unattributed ?? []) notes.push(`${u.providerLabel}: ${u.events.toLocaleString()} calls (${money(u.cost)}) not tied to an account`);
+  $('#agents-note').textContent = `${notes.join(' · ')} · at API prices`;
+}
+
+/** The agents' spend by model, and their recent sessions. */
+function renderAgentSlow(x) {
+  if (!x || $('#agents').hidden) return;
+  const host = $('#agent-models');
+  host.textContent = '';
+  const total = x.models.reduce((a, r) => a + r.cost, 0) || 1;
+  $('#agent-models-note').textContent = `last ${state.days} days`;
+  if (!x.models.length) host.append(el('p', 'empty', 'No usage in this range.'));
+  x.models.slice(0, 8).forEach((r, i) => {
+    const share = (r.cost / total) * 100;
+    const row = el('div', 'row');
+    const main = el('div', 'row-main');
+    const title = el('div', 'row-title');
+    title.append(agentBadge(r), document.createTextNode(r.label));
+    main.append(title);
+    main.append(el('div', 'row-sub', `${compact(r.events)} calls · ${compact(r.output + r.thinking)} out · ${compact(r.cache_read)} cached in`));
+    row.append(main);
+    row.append(el('div', 'row-value', `${money(r.cost)}  ${share > 0 && share < 1 ? '<1%' : `${share.toFixed(0)}%`}`));
+    const bar = el('div', 'row-bar');
+    const span = el('span');
+    span.style.width = `${share}%`;
+    span.style.background = cssVar(SERIES[i % SERIES.length]);
+    bar.append(span);
+    row.append(bar);
+    host.append(row);
+  });
+  const sh = $('#agent-sessions');
+  sh.textContent = '';
+  if (!x.sessions.length) sh.append(el('p', 'empty', 'No sessions yet.'));
+  for (const s of x.sessions.slice(0, 10)) {
+    const row = el('div', 'row');
+    const main = el('div', 'row-main');
+    const title = el('div', 'row-title');
+    title.append(agentBadge(s), document.createTextNode(s.title || s.project || s.cwd || s.session_id.slice(0, 8)));
+    main.append(title);
+    main.append(el('div', 'row-sub', [s.last_ts ? `${dayOf(s.last_ts)} ${timeOf(s.last_ts)}` : null, s.model, s.machine].filter(Boolean).join(' · ')));
+    row.append(main);
+    row.append(el('div', 'row-value', money(s.cost)));
+    sh.append(row);
+  }
+}
+
 /* --- countdown ------------------------------------------------------------ */
 
 setInterval(() => { loadSlow().catch(() => {}); }, 10_000);
@@ -1903,13 +2021,17 @@ async function loadFast() {
   if (fastBusy) { fastAgain = true; return; }
   fastBusy = true;
   try {
-    const [ov, live, box] = await Promise.all([getJson('/api/overview'), getJson('/api/live'), getJson('/api/box')]);
+    // A tracker from before other agents has no /api/agents: none, then.
+    const [ov, live, box, agents] = await Promise.all([getJson('/api/overview'), getJson('/api/live'), getJson('/api/box'),
+      getJson('/api/agents').catch(() => null)]);
     state.overview = ov;
+    state.agents = agents;
     renderHero(ov);
     renderRecommendation(ov);
     renderFailover(ov);
     renderAccounts(ov, live);
-    renderLive(live, box.reduce((a, b) => a + (b.gpu?.jobsWaiting ?? 0) + (b.cpu?.jobsWaiting ?? 0), 0));
+    renderLive(live, box.reduce((a, b) => a + (b.gpu?.jobsWaiting ?? 0) + (b.cpu?.jobsWaiting ?? 0), 0), agents?.live ?? []);
+    renderAgents(agents);
     renderBox(box);
     renderSkew(ov);
     syncAccountFilter(ov);
@@ -1936,16 +2058,18 @@ function syncAccountFilter(ov) {
 /** Charts, model split, session history - heavier, and slow-moving. */
 async function loadSlow() {
   const acct = state.account === 'all' ? '' : `&account=${encodeURIComponent(state.account)}`;
-  const [daily, models, sess, cache] = await Promise.all([
+  const [daily, models, sess, cache, agentSlow] = await Promise.all([
     getJson(`/api/history?days=${state.days}${acct}`),
     getJson(`/api/models?days=${state.days}${acct}`),
     getJson(`/api/sessions?limit=40${acct}`),
     getJson('/api/cache'),
+    state.agents?.providers?.length ? getJson(`/api/agents/history?days=${state.days}`).catch(() => null) : null,
   ]);
   renderDaily(daily);
   renderModels(models);
   renderCache(cache);
   renderSessions(sess, state.overview?.accounts ?? []);
+  renderAgentSlow(agentSlow);
   await loadWindows();
 }
 

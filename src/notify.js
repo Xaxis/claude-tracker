@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { db, getMeta, setMeta } from './db.js';
+import { agentOverview } from './agents.js';
 
 /**
  * Desktop notifications for the moments that matter: a window getting close, a
@@ -78,5 +79,36 @@ export function notify(ov, now = Date.now()) {
   }
 
   if (baseline) setMeta('notify_baseline', String(now));
+  try { out.push(...notifyAgents(agentOverview(now))); } catch { /* an agent's alert must never stop Claude's */ }
+  return out;
+}
+
+/**
+ * The same for other agents' accounts, from the limits each agent reports with
+ * every response: a window at 80% and 95%, one full. Its own first run records
+ * what is already true without announcing it, as Claude's did.
+ */
+export function notifyAgents(a) {
+  const baseline = !getMeta('notify_agents_baseline');
+  const out = [];
+  const emit = (key, title, message) => {
+    if (!claim(`agent|${key}`)) return;
+    if (!baseline) { send(title, message); out.push({ title, message }); }
+  };
+  for (const acc of a.accounts) {
+    for (const l of acc.limits) {
+      if (!l.active) continue;
+      const win = `${acc.account}|${l.type}|${Math.round((l.end ?? 0) / 60_000)}`;
+      const who = acc.label ?? acc.account;
+      if (l.blocked) {
+        emit(`hit|${win}`, `${acc.providerLabel} limit reached`, `${who}: ${l.label} is full, resets in ${dur(l.resetsInMs ?? 0)}.`);
+        continue;
+      }
+      for (const th of THRESHOLDS) {
+        if (l.percent >= th) emit(`at${th}|${win}`, `${acc.providerLabel} ${l.label} at ${Math.round(l.percent)}%`, `${who} - resets in ${dur(l.resetsInMs ?? 0)}.`);
+      }
+    }
+  }
+  if (baseline) setMeta('notify_agents_baseline', String(a.now ?? Date.now()));
   return out;
 }

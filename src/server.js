@@ -9,6 +9,7 @@ import { setPriority, runNext } from './machine.js';
 import { cacheSummary } from './context.js';
 import { verifyWindowModel } from './calibrate.js';
 import { startWatcher } from './watcher.js';
+import { agentOverview, agentLive, agentHistory, agentModels, agentSessions } from './agents.js';
 import { listAccounts } from './accounts.js';
 import { notify } from './notify.js';
 import { PROTOCOL, CONSOLE, advertise, startSync } from './sync.js';
@@ -114,6 +115,9 @@ function handleApi(req, res, url) {
     case '/api/models': return sendJson(res, modelBreakdown(days, account));
     case '/api/live': return sendShared(res, 'live', () => liveSessions());
     case '/api/box': return sendShared(res, 'box', () => boxes());
+    // Other coding agents: their accounts and limits, and their sessions running on every machine.
+    case '/api/agents': return sendShared(res, 'agents', () => ({ ...agentOverview(), live: agentLive() }));
+    case '/api/agents/history': return sendJson(res, { history: agentHistory(days), models: agentModels(days), sessions: agentSessions(40) });
     // This machine's, or with ?on=<machine id> a synced machine's as it last sent it.
     case '/api/machine': return sendJson(res, panelOf('machine', q.get('on'), machinePanel));
     case '/api/storage': return sendJson(res, panelOf('storage', q.get('on'), storagePanel));
