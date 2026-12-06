@@ -111,9 +111,18 @@ const quoted = (h) => h.replace(/\./g, '\\.');
 const laptop = machine('laptop', 47911, { uuid: 'aaaaaaaa-0000-0000-0000-000000000001', email: 'laptop@example.com' });
 const devbox = machine('devbox', 47912, { uuid: 'bbbbbbbb-0000-0000-0000-000000000002', email: 'devbox@example.com' });
 
+/** A request to the laptop's /api/director/, with the key in `file` there: owner.key, as Overlook sends it, or director.key. */
+const keyed = (file) => async (p, body) => {
+  const r = await fetch(`http://127.0.0.1:${laptop.port}/api/director/${p}`, { method: 'POST', body: JSON.stringify(body),
+    headers: { authorization: `Bearer ${fs.readFileSync(path.join(laptop.data, file), 'utf8').trim()}` } });
+  return { status: r.status, body: await r.json() };
+};
+const asOwner = keyed('owner.key');
+const asDirector = keyed('director.key');
+
 test.after(async () => {
-  // Wait for each tracker to exit before removing its files from under it.
-  await Promise.all([laptop, devbox].map((m) => m.proc && m.proc.exitCode === null && new Promise((resolve) => {
+  // Wait for each tracker to exit before removing its files from under it (one a test stopped already has).
+  await Promise.all([laptop, devbox].map((m) => m.proc && m.proc.exitCode === null && m.proc.signalCode === null && new Promise((resolve) => {
     m.proc.once('exit', resolve);
     m.proc.kill();
   })));
@@ -230,6 +239,37 @@ test('each machine shows the other\'s cores, and sets the other\'s priorities th
   const bad = await laptop.post('/api/priority', { machine: 'nope00000000', project: 'render', tier: 'low' });
   assert.equal(bad.status, 400);
   assert.match(bad.body.error, /not connected/);
+
+  // The owner's key does both from Overlook, there and here, and heavy records them as the owner's.
+  const o = await asOwner('priority', { machine: 'devbox', project: 'render', tier: 'low' });
+  assert.equal(o.status, 200, JSON.stringify(o.body));
+  assert.match(devbox.heavyLog(), /--priority render low by=you, in Overlook\n/);
+  assert.equal(o.body.remote?.name, 'devbox', 'the devbox\'s panel came back');
+  assert.equal(o.body.projects.find((p) => p.name === 'render')?.tier, 'low', 'with the change in it');
+  const n = await asOwner('run-next', { machine: devboxId, pid: 4343 });
+  assert.equal(n.status, 200, JSON.stringify(n.body));
+  assert.match(devbox.heavyLog(), /--run-next 4343 by=you, in Overlook\n/);
+  const here = await asOwner('priority', { project: 'docs', tier: 'paused' });
+  assert.equal(here.status, 200, JSON.stringify(here.body));
+  assert.match(laptop.heavyLog(), /^--priority docs paused by=you, in Overlook\n$/, 'the laptop\'s own heavy, this time');
+  assert.equal(here.body.remote, undefined);
+  assert.equal(here.body.projects.find((p) => p.name === 'docs')?.tier, 'paused');
+  assert.equal((await asOwner('run-next', { pid: 77 })).status, 200);
+  assert.match(laptop.heavyLog(), /--run-next 77 by=you, in Overlook\n$/);
+
+  // Never the director's key, and nothing malformed reaches heavy.
+  const asked = devbox.heavyLog() + laptop.heavyLog();
+  for (const [p, body] of [['priority', { project: 'render', tier: 'high' }], ['run-next', { pid: 4343 }], ['priority', { machine: 'devbox', project: 'render', tier: 'high' }]]) {
+    const r = await asDirector(p, body);
+    assert.equal(r.status, 403, `${p} ${JSON.stringify(body)}: ${JSON.stringify(r.body)}`);
+  }
+  assert.match((await asOwner('priority', { project: 'render', tier: 'urgent' })).body.error, /a priority is one of high, normal, low, paused/);
+  assert.equal((await asOwner('priority', { project: 'a b', tier: 'high' })).status, 400);
+  assert.equal((await asOwner('run-next', { pid: 'soon' })).status, 400);
+  const nowhere = await asOwner('run-next', { machine: 'nope', pid: 1 });
+  assert.equal(nowhere.status, 400);
+  assert.match(nowhere.body.error, /none is called nope - there is laptop, devbox/);
+  assert.equal(devbox.heavyLog() + laptop.heavyLog(), asked, 'heavy was asked nothing more');
 });
 
 test('a session resumed on the other machine moves only itself, and a copied profile lists nothing twice', { timeout: 120_000 }, async () => {
@@ -277,6 +317,16 @@ test('a session resumed on the other machine moves only itself, and a copied pro
   } finally {
     sleeper.kill();
   }
+});
+
+test('the owner\'s key is refused, naming it, for a synced machine that is not connected', { timeout: 60_000 }, async () => {
+  await new Promise((r) => { devbox.proc.once('exit', r); devbox.proc.kill(); });
+  const r = await until('the laptop to see the devbox gone', async () => {
+    const x = await asOwner('priority', { machine: 'devbox', project: 'render', tier: 'high' });
+    return x.status === 409 && /devbox is not connected/.test(x.body.error) ? x : null;
+  });
+  assert.deepEqual(r.body, { error: 'devbox is not connected' });
+  assert.equal((await asOwner('run-next', { machine: 'devbox', pid: 1 })).status, 409);
 });
 
 test('a machine with no tracker running says so, in its own words', { timeout: 60_000 }, async () => {

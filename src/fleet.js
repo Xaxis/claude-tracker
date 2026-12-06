@@ -64,7 +64,9 @@ export function panelOf(kind, on, local, now = Date.now()) {
 /**
  * Ask machine `id` to do `req` ({k: 'prio', project, tier}, {k: 'next', pid} or
  * {k: 'cleanup', cleanup, step}); resolves with what it answered once it has.
- * `id` is the request's own, so a request names nothing else by it.
+ * A priority or run-next may say `by` whom, for heavy to record there; without
+ * it, it is this machine's tracker. `id` is the request's own, so a request
+ * names nothing else by it.
  */
 export function ask(id, req, ms = 25_000) {
   const link = links().find((l) => l.peer?.id === id && !l.closed);
@@ -91,8 +93,10 @@ export async function onBoxControl(link, msg, changed = () => {}) {
       let reply;
       try {
         let result = null;
-        if (msg.k === 'prio') setPriority(msg.project, msg.tier, `claude-tracker on ${String(link.peer?.name ?? 'another machine').slice(0, 60)}`);
-        else if (msg.k === 'next') runNext(Number(msg.pid));
+        const by = typeof msg.by === 'string' && msg.by.trim() ? msg.by.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 60)
+          : `claude-tracker on ${String(link.peer?.name ?? 'another machine').slice(0, 60)}`;
+        if (msg.k === 'prio') setPriority(msg.project, msg.tier, by);
+        else if (msg.k === 'next') runNext(Number(msg.pid), by);
         else result = msg.step === 'run' ? runCleanup(String(msg.cleanup)) : await previewCleanup(String(msg.cleanup));
         reply = { ok: true, result };
         changed();

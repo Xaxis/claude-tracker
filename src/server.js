@@ -170,15 +170,9 @@ async function handleWrite(req, res, url) {
   try {
     switch (url.pathname) {
       case '/api/priority':
-        if (there) await ask(there, { k: 'prio', project: msg.project, tier: msg.tier });
-        else setPriority(msg.project, msg.tier, 'claude-tracker (dashboard)');
-        broadcast('machine', { at: Date.now() });
-        return sendJson(res, panelOf('machine', there, machinePanel));
+        return sendJson(res, await boxWrite(there, { k: 'prio', project: msg.project, tier: msg.tier }));
       case '/api/run-next':
-        if (there) await ask(there, { k: 'next', pid: Number(msg.pid) });
-        else runNext(Number(msg.pid));
-        broadcast('machine', { at: Date.now() });
-        return sendJson(res, panelOf('machine', there, machinePanel));
+        return sendJson(res, await boxWrite(there, { k: 'next', pid: Number(msg.pid) }));
       case '/api/plan-price':
         setPlanPrice(msg.account, msg.usd ?? null);
         broadcast('update', { reason: 'plan-price', at: Date.now(), newEvents: 0 });
@@ -199,6 +193,21 @@ async function handleWrite(req, res, url) {
   } catch (err) {
     return sendJson(res, { error: err.message }, 400);
   }
+}
+
+/**
+ * The owner's priority for a project ({k: 'prio', project, tier}) or "run this
+ * next" for a waiting job ({k: 'next', pid}): set with heavy here, or, for
+ * machine `on`, by the tracker beside that machine's heavy, over the sync link.
+ * `by` is who heavy records it as; without it, this dashboard here, and this
+ * tracker there. Answers with that machine's panel, the change in it.
+ */
+async function boxWrite(on, job, by = null) {
+  if (on) await ask(on, by ? { ...job, by } : job);
+  else if (job.k === 'prio') setPriority(job.project, job.tier, by ?? 'claude-tracker (dashboard)');
+  else runNext(job.pid, by ?? 'claude-tracker (dashboard)');
+  broadcast('machine', { at: Date.now() });
+  return panelOf('machine', on, machinePanel);
 }
 
 function handleEvents(req, res) {
@@ -558,6 +567,7 @@ function startDriving({ sync, log }) {
       here: () => { const m = machine(); return { id: m.id, name: m.name }; },
       peers,
       remote: askPeer,
+      box: boxWrite,
     },
   });
 

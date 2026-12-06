@@ -827,8 +827,7 @@ export function heavyBin() {
 export function setPriority(project, tier, by = 'claude-tracker') {
   const bin = heavyBin();
   if (!bin) throw new Error('heavy is not installed here (claude-core\'s bin/heavy)');
-  if (!TIERS.includes(tier)) throw new Error(`a priority is one of ${TIERS.join(', ')}`);
-  if (typeof project !== 'string' || !/^[^\s/\\]{1,100}$/.test(project)) throw new Error('not a project name');
+  checkPriority(project, tier);
   try {
     execFileSync(bin, ['--priority', project, tier], { encoding: 'utf8', timeout: 20000, env: { ...process.env, BOX_PRIORITY_BY: by },
       stdio: ['ignore', 'pipe', 'pipe'] });
@@ -838,14 +837,20 @@ export function setPriority(project, tier, by = 'claude-tracker') {
   return priorities();
 }
 
-/** The owner's "run this next" for one waiting job, by its heavy pid. */
-export function runNext(pid) {
+/** A priority as setPriority takes it; throws, saying what is wrong, for any other. */
+export function checkPriority(project, tier) {
+  if (!TIERS.includes(tier)) throw new Error(`a priority is one of ${TIERS.join(', ')}`);
+  if (typeof project !== 'string' || !/^[^\s/\\]{1,100}$/.test(project)) throw new Error('not a project name');
+}
+
+/** The owner's "run this next" for one waiting job, by its heavy pid; `by` is who heavy records it as. */
+export function runNext(pid, by = 'claude-tracker') {
   const bin = heavyBin();
   if (!bin) throw new Error('heavy is not installed here (claude-core\'s bin/heavy)');
   if (!Number.isInteger(pid) || pid <= 0) throw new Error('not a job');
   try {
     return execFileSync(bin, ['--run-next', String(pid)], { encoding: 'utf8', timeout: 10000,
-      env: { ...process.env, BOX_PRIORITY_BY: 'claude-tracker' }, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+      env: { ...process.env, BOX_PRIORITY_BY: by }, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   } catch (err) {
     throw new Error((err.stderr || err.message || 'heavy failed').toString().trim().split('\n').pop());
   }

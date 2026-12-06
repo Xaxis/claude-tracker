@@ -685,6 +685,15 @@ director's service. Never give it to the director itself. A request with it:
     `/launches/:pane` answers for it as for one here;
   - one that isn't connected, or whose tracker is too old, is refused with a
     409 naming it, and its sessions aren't listed until it is back;
+- sets a project's priority, and which waiting job runs next, as the Machine
+  panel's buttons do: `POST /priority` `{ project, tier, machine? }` (high,
+  normal, low or paused) and `POST /run-next` `{ pid, machine? }`. `heavy`
+  records either as *you, in Overlook*. The answer is that machine's panel, as
+  `GET /api/machine?on=<id>` gives it, with the change in it. With `machine`
+  (a synced machine's name or id), the tracker there sets it with that
+  machine's `heavy`; one that isn't connected is refused with a 409, and one
+  whose tracker is older records it as this tracker's. The director's key is
+  refused (403);
 - can't read the director's events or post in its thread.
 
 ### Exporting accounts
@@ -842,9 +851,9 @@ systemd slice of their own, and the slice's `CPUWeight` changes the moment you
 click. A long benchmark is never killed to make room, only slowed. Waiting jobs
 take the new order within a poll (2 s). **Run next** on one waiting job starts it
 before every other as soon as a slot is free. `heavy` holds the rule
-(`~/.local/state/box/priority.json`); the dashboard, `claude-tracker priority`
-and `heavy --priority` all go through it, and agents are kept from setting
-priorities by claude-core's command guard.
+(`~/.local/state/box/priority.json`); the dashboard, `claude-tracker priority`,
+your own key (see *Your own key*) and `heavy --priority` all go through it, and
+agents are kept from setting priorities by claude-core's command guard.
 
 On a Mac the sampler reads `ps`, `vm_stat`, `sysctl` and `ioreg` instead. With
 no cgroups there, a job is its `heavy` process and everything under it, and the

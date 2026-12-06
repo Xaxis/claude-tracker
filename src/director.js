@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { DATA_DIR, HOME, ensureDataDir } from './paths.js';
 import { db, getMeta, setMeta } from './db.js';
 import { readEntry, parseKeys } from './panes.js';
+import { checkPriority } from './machine.js';
 
 /**
  * The director's hands: a local API through which a service on this machine
@@ -24,7 +25,10 @@ import { readEntry, parseKeys } from './panes.js';
  * pressed, stopped, handed to the director or taken back, and a session is
  * started as `new <folder>` starts one from Slack, in the owner's own profile.
  * Its writes are not held by `director pause`, need no Slack, and show in a
- * session's thread as the owner's, from Overlook, when Slack is set up.
+ * session's thread as the owner's, from Overlook, when Slack is set up. It
+ * also sets the owner's priorities for the shared CPU pool, and which waiting
+ * job runs next, as the dashboard's Machine panel does, here or on a synced
+ * machine. The director's key does none of this.
  *
  * The owner's key also reaches the machines this one syncs with: their
  * sessions are listed beside these, and shown, typed into and started there by
@@ -933,6 +937,23 @@ export function startDirector({ hands, log = () => {} }) {
       if (!owner) throw new Refused(403, 'only the owner\'s key lists the machines');
       const [mine, lists] = await Promise.all([list(), peerLists()]);
       return { machines: machinesOf(mine.length, lists) };
+    }
+    if ((a === 'priority' || a === 'run-next') && !id && postReq) {
+      // The owner's own, as on the dashboard: never the director's, whose sessions would go first.
+      if (!owner) throw new Refused(403, 'only the owner sets the priorities and what runs next');
+      const b = await body(req);
+      const p = b.machine == null ? null : machineOf(b.machine);
+      let job;
+      if (a === 'priority') {
+        try { checkPriority(b.project, b.tier); } catch (err) { throw new Refused(400, err.message); }
+        job = { k: 'prio', project: b.project, tier: b.tier };
+      } else {
+        const pid = Number(b.pid);
+        if (!Number.isInteger(pid) || pid <= 0) throw new Refused(400, 'pid: a waiting job\'s, as the machine panel lists it');
+        job = { k: 'next', pid };
+      }
+      if (p && !p.online) throw new Refused(409, `${p.name} is not connected`);
+      try { return await hands.box(p?.id ?? null, job, 'you, in Overlook'); } catch (err) { throw new Refused(409, err.message); }
     }
     if (a === 'sessions' && !id && get) {
       const [sessions, lists] = await Promise.all([list().then((l) => Promise.all(l.map(describe))), owner ? peerLists() : null]);
