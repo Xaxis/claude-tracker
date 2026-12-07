@@ -147,6 +147,9 @@ test('the owner lists a synced machine\'s sessions beside these, each saying whe
   assert.equal((await hub.api('GET', '/machines', null, 'director')).status, 403);
   assert.deepEqual(b.machine, { id: other.id, name: 'peer', here: false });
   assert.deepEqual([b.name, b.tmux, b.cwd, b.state, b.owner, b.controllable, b.waiting], ['beta', 'beta', t.beta.cwd, 'idle', 'owner', true, null]);
+  // Its pane is in that machine's tmux: nothing here to attach to, though here the two share one.
+  assert.deepEqual([b.socket, b.pane], [null, null]);
+  for (const s of all.sessions.filter((x) => x.machine.here)) assert.match(`${s.socket} ${s.pane}`, /^\/\S+ %\d+$/, JSON.stringify(s));
   assert.equal(typeof b.startedAt, 'number');
   assert.match(b.thread, /^https:\/\/test\.slack\.com\/archives\/C1\/p\d+$/, 'its thread is here, through the hub\'s Slack');
   t.thread = threadTs(b.thread);
@@ -206,7 +209,7 @@ test('one outside tmux is listed for the owner to follow but never driven; the d
   const run = spawn('script', ['-qfec', `'${process.execPath}' '${FAKE}' '${peer.prof}' ${OUT} '${cwd}'`, '/dev/null'], { env: { ...env0, HOME: peer.home }, stdio: ['pipe', 'ignore', 'ignore'], detached: true });
   try {
     const o = await until('it listed on the hub', async () => (await hub.ok('GET', '/sessions')).sessions.find((s) => s.id === OUT));
-    assert.deepEqual([o.tmux, o.cwd, o.controllable, o.owner, o.machine.name], [null, cwd, false, 'owner', 'peer']);
+    assert.deepEqual([o.tmux, o.cwd, o.controllable, o.owner, o.machine.name, o.socket, o.pane], [null, cwd, false, 'owner', 'peer', null, null]);
     assert.equal((await hub.ok('GET', '/machines')).machines.find((m) => m.name === 'peer').sessions, 2);
     assert.deepEqual(await hub.ok('GET', `/sessions/${OUT}`), o, 'one, as the list has it');
     assert.deepEqual(await hub.ok('GET', `/sessions/${OUT}/turns`), { turns: [], next: 0 });

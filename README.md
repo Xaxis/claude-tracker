@@ -656,6 +656,11 @@ director's service. Never give it to the director itself. A request with it:
   and `ansi: null`. On a synced machine this machine makes it from the turns
   the tracker there answers for. The director's key still sees only the
   sessions in tmux;
+- says where each session's pane is, for a terminal of your own: `socket`, the
+  tmux server's socket (null for tmux's default one), and `pane`, the pane's
+  id (`%143`). Both are null for a session outside tmux and for one on a
+  synced machine, whose pane is in that machine's tmux, not this one's. The
+  director's key is never told;
 - may type into, press keys in, run a command in and stop **any** session here
   in tmux, not only the director's. `director pause` doesn't hold it, and it needs no
   Slack. With Slack set up, what it does shows in the session's thread as

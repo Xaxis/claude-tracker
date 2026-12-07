@@ -604,6 +604,16 @@ test('the owner\'s console: every session says where it runs, the screen comes a
   assert.equal(notYours.status, 403, 'the director is never shown the machines');
   assert.ok(all.sessions.length && all.sessions.every((s) => s.machine.here === true && s.machine.id === me.id && s.machine.name === me.name), JSON.stringify(all.sessions));
   assert.equal((await ok('GET', '/sessions')).machines, undefined, 'the director is shown this machine\'s sessions as before');
+  // Where each one's pane is, for a terminal of the owner's own: tmux's socket and the pane's id. The director is never told.
+  for (const s of all.sessions) {
+    const [socket, pane] = tmux('display-message', '-p', '-t', `=${s.tmux}:`, '#{socket_path} #{pane_id}').stdout.trim().split(' ');
+    assert.deepEqual([s.socket, s.pane], [socket, pane], `${s.tmux}: ${JSON.stringify(s)}`);
+    assert.match(s.pane, /^%\d+$/);
+  }
+  assert.ok((await ok('GET', '/sessions')).sessions.every((s) => !('socket' in s) && !('pane' in s)), 'not in the director\'s list');
+  const one = all.sessions.find((s) => s.id === t.alpha);
+  assert.deepEqual([(await okOwner('GET', `/sessions/${t.alpha}`)).pane, one.pane.length > 1], [one.pane, true]);
+  assert.ok(!('pane' in await ok('GET', `/sessions/${t.alpha}`)), 'nor in what it is told of one');
 
   // The screen as drawn, colours and all, beside the text as before.
   const plain = await okOwner('GET', `/sessions/${t.alpha}/screen`);

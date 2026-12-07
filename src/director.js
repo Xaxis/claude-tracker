@@ -841,7 +841,8 @@ export function startDirector({ hands, log = () => {} }) {
     for (const [id, w] of elsewhere) if ((full && w.machine === p.id) || now - w.at > ELSEWHERE_KEEP_MS) elsewhere.delete(id);
     return (Array.isArray(list) ? list : []).filter((s) => typeof s?.id === 'string').map((s) => {
       elsewhere.set(s.id, { machine: p.id, at: now, tmux: s.tmux });
-      return { ...s, owner: 'owner', thread: bridge?.threadOf(s.id, p.id) ?? null, machine: there(p) };
+      // Its pane is in that machine's tmux, not one here, whatever its tracker sends.
+      return { ...s, owner: 'owner', thread: bridge?.threadOf(s.id, p.id) ?? null, socket: null, pane: null, machine: there(p) };
     });
   }
 
@@ -942,7 +943,7 @@ export function startDirector({ hands, log = () => {} }) {
     const on = `on ${hands.here().name}`;
     const id = typeof op.id === 'string' ? op.id : '';
     switch (op.ask) {
-      case 'sessions': return Promise.all((await list(true)).filter((x) => !op.id || x.sessionId === op.id).map(describe));
+      case 'sessions': return Promise.all((await list(true)).filter((x) => !op.id || x.sessionId === op.id).map((x) => describe(x)));
       case 'screen': return screenOf(drivable(await find(id, on)), !!op.ansi);
       case 'turns': return turnsOf(await find(id, on), whole(op.after, 0, Number.MAX_SAFE_INTEGER, 0), whole(op.limit, 1, 100, 20));
       case 'input': return inputTo(drivable(await find(id, on)), inputSeq(op.seq));
@@ -985,7 +986,12 @@ export function startDirector({ hands, log = () => {} }) {
     return s;
   }
 
-  async function describe(s) {
+  /**
+   * A session as the API shows it. The owner's key also gets where its pane is -
+   * the tmux server's socket (null for the default one) and the pane's id - for
+   * a terminal of its own; null for one outside tmux.
+   */
+  async function describe(s, owner = false) {
     const i = hands.info(s.sessionId) ?? {};
     const state = s.status === 'busy' ? 'working' : s.status === 'waiting' ? 'waiting' : 'idle';
     return {
@@ -998,6 +1004,7 @@ export function startDirector({ hands, log = () => {} }) {
       owner: owns(s.sessionId) ? 'director' : 'owner',
       thread: bridge?.threadOf(s.sessionId) ?? null,
       controllable: !!s.controllable,
+      ...(owner ? { socket: s.socket ?? null, pane: s.pane ?? null } : {}),
       machine: here(),
     };
   }
@@ -1063,7 +1070,7 @@ export function startDirector({ hands, log = () => {} }) {
       return p ? { ...(await peerCall(p, { ask: 'prompts', ...ask }, PROMPTS_MS)), machine: there(p) } : { ...ownerLines(ask), machine: here() };
     }
     if (a === 'sessions' && !id && get) {
-      const [sessions, lists] = await Promise.all([list(owner).then((l) => Promise.all(l.map(describe))), owner ? peerLists() : null]);
+      const [sessions, lists] = await Promise.all([list(owner).then((l) => Promise.all(l.map((x) => describe(x, owner)))), owner ? peerLists() : null]);
       if (!owner) return { paused: paused(), sessions };
       return { paused: paused(), sessions: [...sessions, ...lists.flatMap((x) => x.list ?? [])], machines: machinesOf(sessions.length, lists) };
     }
@@ -1099,7 +1106,7 @@ export function startDirector({ hands, log = () => {} }) {
     }
     if (a === 'sessions' && id && !op && get) {
       const at = await locate(id, owner);
-      if (at.s) return describe(at.s);
+      if (at.s) return describe(at.s, owner);
       const [d] = fromPeer(at.p, await peerCall(at.p, { ask: 'sessions', id }, LIST_MS), false);
       if (!d) { elsewhere.delete(id); throw new Refused(404, `no such session running on ${at.p.name}`); }
       return d;
