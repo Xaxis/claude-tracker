@@ -88,14 +88,33 @@ test('a running session shows its main thread’s context, its subagents at work
     fs.mkdirSync(sub, { recursive: true });
     fs.writeFileSync(path.join(sub, 'agent-atranslate-1.meta.json'), JSON.stringify({ name: 'translate', agentType: 'general-purpose' }));
     file(path.join(sub, 'agent-atranslate-1.jsonl'), now - MIN);
+    // Started by the Agent tool without a name: called by the job it was given, its model said, and done once its meta says so.
+    fs.writeFileSync(path.join(sub, 'agent-a31a45.meta.json'), JSON.stringify({ agentType: 'general-purpose', description: 'map-helper-tests', model: 'sonnet', finished: true }));
+    file(path.join(sub, 'agent-a31a45.jsonl'), now - 2 * MIN);
+    const docs = path.join(sub, 'agent-a5d0c5.meta.json');
+    fs.writeFileSync(docs, JSON.stringify({ agentType: 'Explore', description: 'write\\n  the docs', model: 'haiku' }));
+    file(path.join(sub, 'agent-a5d0c5.jsonl'), now - 3 * MIN);
+    fs.writeFileSync(path.join(sub, 'agent-a9e1f2.meta.json'), JSON.stringify({ agentType: 'Plan' }));
+    file(path.join(sub, 'agent-a9e1f2.jsonl'), now - 4 * MIN);
     file(path.join(sub, 'agent-aold-2.jsonl'), now - 2 * HOUR);
     const s = api.liveSessions().find((x) => x.sessionId === 'sess-1');
-    return { context: s.context, agents: s.agents.map((a) => a.name), recache: s.recache, leases: s.leases };
+    // Claude Code rewrites the meta once the subagent is done.
+    const before = ctx.activeAgents('sess-1', now)[2];
+    fs.writeFileSync(docs, JSON.stringify({ agentType: 'Explore', description: 'write\\n  the docs', model: 'haiku', finished: true }));
+    fs.utimesSync(docs, new Date(now + MIN), new Date(now + MIN));
+    const after = ctx.activeAgents('sess-1', now)[2];
+    return { context: s.context, agents: s.agents.map(({ at, ...a }) => a), docs: [before, after].map(({ at, ...a }) => a), recache: s.recache, leases: s.leases };
   `);
   assert.equal(r.context.tokens, 600_002);
   assert.equal(r.context.compactAt, 967_000);
   assert.ok(Math.abs(r.context.perTurn - 0.1200004) < 1e-6, `re-reading 600k on Opus 5.5 costs $0.12, not ${r.context.perTurn}`);
-  assert.deepEqual(r.agents, ['translate'], 'only subagents seen in the last 15 minutes, named from their meta');
+  assert.deepEqual(r.agents, [
+    { name: 'translate' },
+    { name: 'map-helper-tests', model: 'sonnet', finished: true },
+    { name: 'write the docs', model: 'haiku' },
+    { name: 'Plan' },
+  ], 'only subagents seen in the last 15 minutes, named from their meta: a name, else the job they were given, else their type');
+  assert.deepEqual(r.docs, [{ name: 'write the docs', model: 'haiku' }, { name: 'write the docs', model: 'haiku', finished: true }], 'read again once Claude Code says it is done');
   assert.equal(r.recache.turns, 1);
   assert.ok(Math.abs(r.recache.cost - 490_000 * 5e-6) < 1e-6, 'priced as a 5-minute cache write');
   assert.deepEqual(r.leases, [], 'no GPU or CPU pool on this machine');

@@ -746,7 +746,8 @@ of their spend. Seeing it is what tells you a session is due a hand-off.
 Each running session shows the context of its main thread's latest turn, with a
 bar up to where Claude Code compacts (about 967k on 1M-context models), and what
 re-reading it costs per turn. Beside it: how many of its subagents have worked in
-the last 15 minutes, by name in the browser, and how many of its turns this hour
+the last 15 minutes, by name in the browser (one started without a name goes by
+the job it was given), and how many of its turns this hour
 re-wrote a lapsed cache (`↻`), and what that cost. Colour follows the context:
 amber past 400k, orange past 600k, red past 800k.
 

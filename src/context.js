@@ -78,15 +78,35 @@ function transcriptDir(sessionId, now) {
   return dir;
 }
 
-const metaOf = new Map();
+// A name as one line, short enough to list beside others.
+const oneLine = (s) => (typeof s === 'string' ? s.replace(/[\x00-\x1f\x7f\s]+/g, ' ').trim().slice(0, 60) : '');
+
+/**
+ * What the meta beside a subagent's transcript says of it. A subagent the
+ * Agent tool started without a name is called by its description, the job it
+ * was given, rather than by its type. Claude Code rewrites the meta with
+ * `finished` once the subagent is done, so it is read again when it changes.
+ */
+const metaOf = new Map();   // transcript -> { mtime, m }
 function agentMeta(file) {
-  if (metaOf.has(file)) return metaOf.get(file);
+  const metaFile = file.replace(/\.jsonl$/, '.meta.json');
+  let mtime = null;
+  try { mtime = fs.statSync(metaFile).mtimeMs; } catch { /* none written */ }
+  const known = metaOf.get(file);
+  if (known && known.mtime === mtime) return known.m;
   let m = null;
-  try {
-    const j = JSON.parse(fs.readFileSync(file.replace(/\.jsonl$/, '.meta.json'), 'utf8'));
-    m = { name: j.name ?? j.agentType ?? null, type: j.agentType ?? null };
-  } catch { /* none written */ }
-  metaOf.set(file, m);
+  if (mtime != null) {
+    try {
+      const j = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
+      m = {
+        name: [j.name, j.description, j.agentType].map(oneLine).find(Boolean) ?? null,
+        type: j.agentType ?? null,
+        model: oneLine(j.model) || null,
+        finished: j.finished === true,
+      };
+    } catch { /* half written: read again once it changes */ }
+  }
+  metaOf.set(file, { mtime, m });
   return m;
 }
 
@@ -118,7 +138,15 @@ export function activeAgents(sessionId, now = Date.now()) {
   const lo = path.join(dir, 'subagents') + path.sep;
   return db().prepare(`SELECT path, mtime FROM files WHERE path >= ? AND path < ? AND mtime >= ? ORDER BY mtime DESC`)
     .all(lo, lo + '￿', now - AGENT_WINDOW_MS)
-    .map((r) => ({ name: agentMeta(r.path)?.name ?? path.basename(r.path, '.jsonl').replace(/^agent-/, ''), at: r.mtime }));
+    .map((r) => {
+      const m = agentMeta(r.path);
+      return {
+        name: m?.name ?? path.basename(r.path, '.jsonl').replace(/^agent-/, ''),
+        at: r.mtime,
+        ...(m?.model ? { model: m.model } : {}),
+        ...(m?.finished ? { finished: true } : {}),
+      };
+    });
 }
 
 /* --- re-caching ------------------------------------------------------------ */
