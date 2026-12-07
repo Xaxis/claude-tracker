@@ -1367,6 +1367,8 @@ export function startBridge({ info = () => null, usage = () => '', here = 'this 
     threadOf(id, machine = null) { const x = live.get(keyOf(machine, id)); return x?.thread ? link(x.thread.channel, x.thread.ts) : null; },
     /** Does a synced machine's session come through here, so what the owner does to it can show in its thread? */
     carries: (id, machine) => ready() && !!machines.get(machine)?.online && !!live.get(keyOf(machine, id)) && !live.get(keyOf(machine, id)).ended,
+    /** Whether a session it carries runs in tmux, where keys can reach it. */
+    inTmux: (id, machine) => !!live.get(keyOf(machine, id))?.s?.pane,
     directorType, directorKeys, directorPost, directorEdit,
     async directorNote(id, text) { const x = await directorSession(id); return meta(x, text, 0); },
     /** A word in the thread of a session that has just ended, if it had one. */

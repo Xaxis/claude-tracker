@@ -198,6 +198,68 @@ test('keys at its keyboard, a choice on its prompt, a command, and no handing it
   assert.equal((await hub.api('POST', '/sessions/nope/input', { seq: [{ text: 'x' }] })).status, 404);
 });
 
+test('one outside tmux is listed for the owner to follow but never driven; the director doesn\'t see it', { skip: !hasTmux, timeout: 60_000 }, async () => {
+  const OUT = 'cccccccc-1111-2222-3333-444444444444';
+  const cwd = path.join(peer.home, 'work', 'outside');
+  fs.mkdirSync(cwd, { recursive: true });
+  // A terminal of its own, as a Mac's Terminal gives it, and no tmux anywhere.
+  const run = spawn('script', ['-qfec', `'${process.execPath}' '${FAKE}' '${peer.prof}' ${OUT} '${cwd}'`, '/dev/null'], { env: { ...env0, HOME: peer.home }, stdio: ['pipe', 'ignore', 'ignore'], detached: true });
+  try {
+    const o = await until('it listed on the hub', async () => (await hub.ok('GET', '/sessions')).sessions.find((s) => s.id === OUT));
+    assert.deepEqual([o.tmux, o.cwd, o.controllable, o.owner, o.machine.name], [null, cwd, false, 'owner', 'peer']);
+    assert.equal((await hub.ok('GET', '/machines')).machines.find((m) => m.name === 'peer').sessions, 2);
+    assert.deepEqual(await hub.ok('GET', `/sessions/${OUT}`), o, 'one, as the list has it');
+    assert.deepEqual(await hub.ok('GET', `/sessions/${OUT}/turns`), { turns: [], next: 0 });
+    for (const [method, op, body] of [['GET', 'screen'], ['POST', 'type', { text: 'x' }], ['POST', 'input', { seq: [{ text: 'x' }] }], ['POST', 'keys', { keys: ['enter'] }], ['POST', 'command', { name: 'compact' }], ['POST', 'stop']]) {
+      const r = await hub.api(method, `/sessions/${OUT}/${op}`, body);
+      assert.equal(r.status, 409, `${op}: ${JSON.stringify(r.body)}`);
+      assert.match(r.body.error, /outside tmux/);
+    }
+    // On its own machine: the owner's key follows it, the director's doesn't see it.
+    assert.ok((await peer.ok('GET', '/sessions')).sessions.some((s) => s.id === OUT));
+    assert.ok(!(await peer.api('GET', '/sessions', null, 'director')).body.sessions.some((s) => s.id === OUT));
+    assert.equal((await peer.api('GET', `/sessions/${OUT}/turns`, null, 'director')).status, 404);
+    const typed = await peer.api('POST', `/sessions/${OUT}/type`, { text: 'x' });
+    assert.equal(typed.status, 409);
+    assert.match(typed.body.error, /outside tmux/);
+  } finally {
+    try { process.kill(-run.pid, 'SIGKILL'); } catch { /* gone */ }
+  }
+  await until('it gone from the list', async () => !(await hub.ok('GET', '/sessions')).sessions.some((s) => s.id === OUT));
+});
+
+test('what the owner typed on the synced machine, read from its transcripts a pass at a time, for the owner\'s key alone', { skip: !hasTmux, timeout: 60_000 }, async () => {
+  const first = await hub.ok('POST', '/prompts', { machine: 'peer', since: 0 });
+  assert.equal(first.machine.name, 'peer');
+  assert.equal(first.home, peer.home);
+  assert.equal(first.behind, 0);
+  const lines = first.lines.map((l) => JSON.parse(l));
+  const typed = lines.filter((l) => l.type === 'user' && typeof l.message.content === 'string').map((l) => l.message.content);
+  assert.ok(typed.includes('hello from the hub'), JSON.stringify(typed));
+  assert.ok(typed.includes('at the keyboard;'));
+  const one = lines.find((l) => l.message?.content === 'hello from the hub');
+  assert.deepEqual([one.sessionId, one.cwd, one.origin], [BETA, t.beta.cwd, { kind: 'human' }]);
+  assert.ok(!lines.some((l) => l.type === 'assistant'), 'nothing Claude said travels');
+  const file = Object.keys(first.cursor).find((f) => f.endsWith(`${BETA}.jsonl`));
+  assert.equal(first.cursor[file].offset, fs.statSync(t.beta.transcript).size);
+
+  // From where it left off: only what is new.
+  assert.deepEqual((await hub.ok('POST', '/prompts', { machine: 'peer', cursor: first.cursor })).lines, []);
+  await until('idle', async () => (await hub.ok('GET', `/sessions/${BETA}`)).state === 'idle');
+  await hub.ok('POST', `/sessions/${BETA}/type`, { text: 'one more thing' });
+  const more = await until('the new prompt read', async () => {
+    const r = await hub.ok('POST', '/prompts', { machine: 'peer', cursor: first.cursor });
+    return r.lines.some((l) => JSON.parse(l).message?.content === 'one more thing') && r;
+  });
+  assert.equal(more.lines.filter((l) => JSON.parse(l).type === 'user').length, 1);
+  // A first look back skips what last changed before it.
+  assert.deepEqual((await hub.ok('POST', '/prompts', { machine: 'peer', since: Date.now() + 60_000 })).lines, []);
+
+  assert.equal((await hub.api('POST', '/prompts', { machine: 'peer' }, 'director')).status, 403);
+  assert.equal((await hub.api('POST', '/prompts', { machine: 'peer', cursor: [] })).status, 400);
+  assert.equal((await hub.api('POST', '/prompts', { machine: 'nowhere' })).status, 400);
+});
+
 test('a start on the synced machine: in its own folder and profile, its first message typed, a first question answered through /launches', { skip: !hasTmux, timeout: 120_000 }, async () => {
   fs.mkdirSync(path.join(peer.home, 'work', 'gamma'), { recursive: true });
   const r = await hub.ok('POST', '/sessions', { machine: 'peer', cwd: '~/work/gamma', name: 'gamma-remote', prompt: 'hello over there' });

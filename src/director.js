@@ -5,6 +5,7 @@ import { DATA_DIR, HOME, ensureDataDir } from './paths.js';
 import { db, getMeta, setMeta } from './db.js';
 import { readEntry, parseKeys } from './panes.js';
 import { checkPriority } from './machine.js';
+import { ownerLines } from './prompts.js';
 
 /**
  * The director's hands: a local API through which a service on this machine
@@ -57,6 +58,8 @@ const BODY_MAX = 256 * 1024;
 const INPUT_ITEMS = 50, INPUT_CHARS = 4000;
 // How long a synced machine has to list its sessions, before the list goes without them.
 const LIST_MS = 6000;
+// How long a synced machine has to read its transcripts for what the owner typed: a pass reads at most 256 MB.
+const PROMPTS_MS = 90_000;
 // How long a session listed on a synced machine is remembered as there, so what is done to it goes straight there.
 const ELSEWHERE_KEEP_MS = 24 * 3600e3;
 // Seconds a start waits for Claude to come up, and after which one still not up is given up (a test says sooner).
@@ -679,6 +682,17 @@ export function startDirector({ hands, log = () => {} }) {
     return n;
   };
   const whole = (v, min, max, dflt) => Math.min(max, Math.max(min, Math.trunc(Number(v ?? dflt)) || dflt));
+  /** Where a reader of what the owner typed left off: each transcript's offset, and how far back a first look goes. */
+  function promptsAsk(b) {
+    const c = b.cursor ?? {};
+    if (typeof c !== 'object' || Array.isArray(c)) throw new Refused(400, 'cursor: { "<transcript>": { "offset": n } }, as the last answer gave it');
+    const cursor = {};
+    for (const [k, v] of Object.entries(c)) if (Number.isSafeInteger(v?.offset) && v.offset >= 0) cursor[k] = { offset: v.offset };
+    const since = b.since == null ? 0 : Number(b.since);
+    if (!Number.isFinite(since) || since < 0) throw new Refused(400, 'since: ms since the epoch');
+    return { cursor, since };
+  }
+
   const choicesOf = (screen) => (screen?.options ?? []).map((o, i) => ({ key: String(i + 1), label: o.label }));
 
   /** Keys to press: a choice on the prompt open now, by number, or keys by name. Never Ctrl-C. */
@@ -820,7 +834,7 @@ export function startDirector({ hands, log = () => {} }) {
    * machine, if it can't be reached.
    */
   async function locate(id, owner) {
-    const s = (await list()).find((x) => x.sessionId === id);
+    const s = (await list(owner)).find((x) => x.sessionId === id);
     if (s) return { s };
     if (!owner) throw new Refused(404, 'no such session running here');
     const all = hands.peers();
@@ -835,14 +849,21 @@ export function startDirector({ hands, log = () => {} }) {
   /** What the owner types or runs in a session: here, through the thread it has here, or by the director on its machine. */
   function ownerTypeAt(at, id, text, how = 'typed') {
     if (!at.p) return ownerType(id, text, how);
-    if (bridge?.carries(id, at.p.id)) return bridge.directorType(id, text, how, 'owner', at.p.id);
+    if (viaThread(at, id)) return bridge.directorType(id, text, how, 'owner', at.p.id);
     return peerCall(at.p, { ask: 'type', id, text, how });
   }
 
   function ownerKeysAt(at, id, k) {
     if (!at.p) return ownerKeys(id, k);
-    if (bridge?.carries(id, at.p.id)) return bridge.directorKeys(id, k, 'owner', at.p.id);
+    if (viaThread(at, id)) return bridge.directorKeys(id, k, 'owner', at.p.id);
     return peerCall(at.p, { ask: 'keys', id, ...k });
+  }
+
+  /** A synced machine's session reached through its thread here: only one in tmux, as on its own machine. */
+  function viaThread(at, id) {
+    if (!bridge?.carries(id, at.p.id)) return false;
+    if (!bridge.inTmux(id, at.p.id)) drivable({});
+    return true;
   }
 
   /**
@@ -855,13 +876,14 @@ export function startDirector({ hands, log = () => {} }) {
     const on = `on ${hands.here().name}`;
     const id = typeof op.id === 'string' ? op.id : '';
     switch (op.ask) {
-      case 'sessions': return Promise.all((await list()).filter((x) => !op.id || x.sessionId === op.id).map(describe));
-      case 'screen': return screenOf(await find(id, on), !!op.ansi);
+      case 'sessions': return Promise.all((await list(true)).filter((x) => !op.id || x.sessionId === op.id).map(describe));
+      case 'screen': return screenOf(drivable(await find(id, on)), !!op.ansi);
       case 'turns': return turnsOf(await find(id, on), whole(op.after, 0, Number.MAX_SAFE_INTEGER, 0), whole(op.limit, 1, 100, 20));
-      case 'input': return inputTo(await find(id, on), inputSeq(op.seq));
-      case 'type': await find(id, on); return ownerType(id, str(op.text, 'text', BODY_MAX), ['ran', 'stopped it with'].includes(op.how) ? op.how : 'typed');
-      case 'keys': await find(id, on); return ownerKeys(id, keysOf(op));
-      case 'stop': await find(id, on); return stopAs(id, 'owner');
+      case 'input': return inputTo(drivable(await find(id, on)), inputSeq(op.seq));
+      case 'type': drivable(await find(id, on)); return ownerType(id, str(op.text, 'text', BODY_MAX), ['ran', 'stopped it with'].includes(op.how) ? op.how : 'typed');
+      case 'keys': drivable(await find(id, on)); return ownerKeys(id, keysOf(op));
+      case 'stop': drivable(await find(id, on)); return stopAs(id, 'owner');
+      case 'prompts': return ownerLines(promptsAsk(op));
       // Its own sessions looked at first: a start goes on the tmux server they use.
       case 'launch': await list(); return { ...(await ownerLaunch(op.body ?? {})), machine: here() };
       case 'launch-state': { const l = launchOf(String(op.pane)); return { ...(await settled(l, await early(l))), machine: here() }; }
@@ -872,16 +894,28 @@ export function startDirector({ hands, log = () => {} }) {
 
   /* --- the API ------------------------------------------------------------------ */
 
-  async function list() {
+  /**
+   * The sessions here. The owner sees every one with a terminal: one outside
+   * tmux is followed - its state, what it said, its turns - though nothing
+   * reaches its keyboard. The director sees only those in tmux, which it can drive.
+   */
+  async function list(owner = false) {
     hands.wake();
     let all = hands.sessions();
     for (let i = 0; !all && i < 30; i++) { await new Promise((r) => setTimeout(r, 100)); all = hands.sessions(); }
-    return (all ?? []).filter((s) => s.pane);
+    return (all ?? []).filter((s) => owner || s.pane);
   }
 
+  /** For the owner on a synced machine. */
   async function find(id, where = 'here') {
-    const s = (await list()).find((x) => x.sessionId === id);
+    const s = (await list(true)).find((x) => x.sessionId === id);
     if (!s) throw new Refused(404, `no such session running ${where}`);
+    return s;
+  }
+
+  /** A session outside tmux has no screen to show and no keyboard to reach. */
+  function drivable(s) {
+    if (!s.pane) throw new Refused(409, 'it runs outside tmux, so it can only be followed from here: start it in tmux to see its screen and answer it');
     return s;
   }
 
@@ -935,7 +969,7 @@ export function startDirector({ hands, log = () => {} }) {
     const get = req.method === 'GET', postReq = req.method === 'POST';
     if (a === 'machines' && !id && get) {
       if (!owner) throw new Refused(403, 'only the owner\'s key lists the machines');
-      const [mine, lists] = await Promise.all([list(), peerLists()]);
+      const [mine, lists] = await Promise.all([list(true), peerLists()]);
       return { machines: machinesOf(mine.length, lists) };
     }
     if ((a === 'priority' || a === 'run-next') && !id && postReq) {
@@ -955,8 +989,15 @@ export function startDirector({ hands, log = () => {} }) {
       if (p && !p.online) throw new Refused(409, `${p.name} is not connected`);
       try { return await hands.box(p?.id ?? null, job, 'you, in Overlook'); } catch (err) { throw new Refused(409, err.message); }
     }
+    if (a === 'prompts' && !id && postReq) {
+      if (!owner) throw new Refused(403, 'what the owner typed is read with the owner\'s key');
+      const b = await body(req);
+      const p = b.machine == null ? null : machineOf(b.machine);
+      const ask = promptsAsk(b);
+      return p ? { ...(await peerCall(p, { ask: 'prompts', ...ask }, PROMPTS_MS)), machine: there(p) } : { ...ownerLines(ask), machine: here() };
+    }
     if (a === 'sessions' && !id && get) {
-      const [sessions, lists] = await Promise.all([list().then((l) => Promise.all(l.map(describe))), owner ? peerLists() : null]);
+      const [sessions, lists] = await Promise.all([list(owner).then((l) => Promise.all(l.map(describe))), owner ? peerLists() : null]);
       if (!owner) return { paused: paused(), sessions };
       return { paused: paused(), sessions: [...sessions, ...lists.flatMap((x) => x.list ?? [])], machines: machinesOf(sessions.length, lists) };
     }
@@ -1002,6 +1043,8 @@ export function startDirector({ hands, log = () => {} }) {
       if (op === 'hand' && !owner) throw new Refused(403, 'only the owner hands a session over');
       const at = await locate(id, owner);
       const s = at.s;
+      // Read here, its turns come from its transcript; anything else needs its tmux pane.
+      if (s && op !== 'turns') drivable(s);
       if (get && op === 'screen') {
         const ansi = ['1', 'true'].includes(url.searchParams.get('ansi') ?? '');
         return s ? screenOf(s, ansi) : peerCall(at.p, { ask: 'screen', id, ansi });
@@ -1039,7 +1082,7 @@ export function startDirector({ hands, log = () => {} }) {
       }
       if (postReq && op === 'stop') {
         if (!at.p) return stopAs(id, as);
-        if (bridge?.carries(id, at.p.id)) return bridge.directorType(id, '/exit', 'stopped it with', 'owner', at.p.id);
+        if (viaThread(at, id)) return bridge.directorType(id, '/exit', 'stopped it with', 'owner', at.p.id);
         return peerCall(at.p, { ask: 'stop', id });
       }
     }

@@ -577,7 +577,8 @@ from there.
   as `Authorization: Bearer <key>`. A request with an `Origin` header is refused,
   so no web page can call the API, and the server answers only on `127.0.0.1`.
 - **Sessions:**
-  - `GET /sessions` lists every session in tmux on this machine, with its state,
+  - `GET /sessions` lists every session in tmux on this machine (the owner's
+    key below sees the others too), with its state,
     any open prompt and its choices, context use, account, owner and Slack
     thread. It also says whether the director is paused.
   - `POST /sessions` `{ cwd, prompt?, model?, name?, account? }` starts Claude
@@ -640,8 +641,15 @@ for a service on this machine that carries out what *you* do in a dashboard you
 sign in to, such as Overlook's Sessions, which reaches this machine through the
 director's service. Never give it to the director itself. A request with it:
 
-- may type into, press keys in, run a command in and stop **any** session here,
-  not only the director's. `director pause` doesn't hold it, and it needs no
+- lists **every** session here with a terminal, not only those in tmux. One
+  outside tmux (Claude run straight in Terminal or iTerm, say) comes with
+  `tmux: null` and `controllable: false`: its state, context and turns can be
+  followed, but it has no screen to show and nothing reaches its keyboard, so
+  `/screen`, `/input`, `/type`, `/keys`, `/command`, `/stop` and `/hand` are
+  refused with a 409 that says so. The director's key still sees only the
+  sessions in tmux;
+- may type into, press keys in, run a command in and stop **any** session here
+  in tmux, not only the director's. `director pause` doesn't hold it, and it needs no
   Slack. With Slack set up, what it does shows in the session's thread as
   *you, in Overlook*, and is held for an open prompt as your replies are;
 - starts a session as `new <folder>` does from Slack: in your own profile, yours,
@@ -685,6 +693,18 @@ director's service. Never give it to the director itself. A request with it:
     `/launches/:pane` answers for it as for one here;
   - one that isn't connected, or whose tracker is too old, is refused with a
     409 naming it, and its sessions aren't listed until it is back;
+  - `POST /prompts` `{ machine, cursor?, since? }` reads what you typed to
+    Claude Code there, for the service that understands what you are after
+    (Overlook's director reads this machine's own transcripts itself). The
+    machine there reads its transcripts from `cursor` (each transcript's
+    offset, as the last answer gave it; empty to start) and answers
+    `{ lines, cursor, behind, home, machine }`: each line one your prompt or a
+    session's title could be on, cut to the fields that say what it is, so
+    nothing Claude said, no tool output and no pasted image travels. A
+    transcript first seen that last changed before `since` (ms) is skipped.
+    One answer reads at most 256 MB and stops past 1 MB of lines; `behind`
+    says how many bytes are left. Without `machine`, this machine's. The
+    director's key is refused (403);
 - sets a project's priority, and which waiting job runs next, as the Machine
   panel's buttons do: `POST /priority` `{ project, tier, machine? }` (high,
   normal, low or paused) and `POST /run-next` `{ pid, machine? }`. `heavy`
@@ -1162,6 +1182,7 @@ depend on your own usage history.
 | `src/sync.js` | the sync connection: ssh, the relay, the protocol |
 | `src/failover.js` | which account a profile switches to when its own runs low, and when |
 | `src/panes.js` | the sessions in tmux panes: what each says, and typing into it safely |
+| `src/prompts.js` | what the owner typed, read from this machine's transcripts for a reader on another |
 | `src/slack.js` | Slack's Web API and Socket Mode, and Markdown as Slack shows it |
 | `src/bridge.js` | a thread per session in Slack, and replies typed back in |
 | `src/director.js` | the local API a service drives sessions through, the events it hears, and your key's reach to synced machines |
