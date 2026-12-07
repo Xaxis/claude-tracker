@@ -210,7 +210,30 @@ test('one outside tmux is listed for the owner to follow but never driven; the d
     assert.equal((await hub.ok('GET', '/machines')).machines.find((m) => m.name === 'peer').sessions, 2);
     assert.deepEqual(await hub.ok('GET', `/sessions/${OUT}`), o, 'one, as the list has it');
     assert.deepEqual(await hub.ok('GET', `/sessions/${OUT}/turns`), { turns: [], next: 0 });
-    for (const [method, op, body] of [['GET', 'screen'], ['POST', 'type', { text: 'x' }], ['POST', 'input', { seq: [{ text: 'x' }] }], ['POST', 'keys', { keys: ['enter'] }], ['POST', 'command', { name: 'compact' }], ['POST', 'stop']]) {
+
+    // No terminal to read: its screen is its last turns, as the terminal showed them, made on the hub from the peer's turns.
+    assert.deepEqual(await hub.ok('GET', `/sessions/${OUT}/screen?ansi=1`), { text: '(nothing asked yet)', ansi: null, choices: [], from: 'transcript' });
+    const turned = (n) => until(`turn ${n} answered`, async () => (await hub.ok('GET', `/sessions/${OUT}/turns`)).turns[n - 1]?.answer);
+    run.stdin.write('STEPS go\r');
+    await turned(1);
+    const one = await hub.ok('GET', `/sessions/${OUT}/screen`);
+    assert.deepEqual(one, { text: ['> STEPS go', '', '⏺ ran ls', '⏺ ran grep -n bug src/x.js', '⏺ ran npm test', '⏺ edited src/x.js', '⏺ All done.'].join('\n'),
+      choices: [], from: 'transcript' }, one.text);
+    const long = `${'a long line of words '.repeat(10)}end`;
+    run.stdin.write(`${long}\r`);
+    run.stdin.write('third\r');
+    await turned(3);
+    const screen = (await hub.ok('GET', `/sessions/${OUT}/screen`)).text.split('\n');
+    assert.ok(!screen.includes('> STEPS go'), 'only its last two turns');
+    assert.equal(screen[0], '> a long line of words a long line of words a long line of words a long line of');
+    assert.equal(screen[1], '  words a long line of words a long line of words a long line of words a long');
+    assert.ok(screen.every((l) => l.length <= 80), screen.join('\n'));
+    assert.deepEqual(screen.slice(-5), ['', '> third', '', '⏺ ran echo hi', '⏺ echo: third'], 'the newest at the foot');
+    // On its own machine, the same, made there.
+    assert.equal((await peer.ok('GET', `/sessions/${OUT}/screen`)).text, screen.join('\n'));
+    assert.equal((await peer.api('GET', `/sessions/${OUT}/screen`, null, 'director')).status, 404);
+
+    for (const [method, op, body] of [['POST', 'type', { text: 'x' }], ['POST', 'input', { seq: [{ text: 'x' }] }], ['POST', 'keys', { keys: ['enter'] }], ['POST', 'command', { name: 'compact' }], ['POST', 'stop']]) {
       const r = await hub.api(method, `/sessions/${OUT}/${op}`, body);
       assert.equal(r.status, 409, `${op}: ${JSON.stringify(r.body)}`);
       assert.match(r.body.error, /outside tmux/);

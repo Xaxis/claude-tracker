@@ -644,9 +644,13 @@ director's service. Never give it to the director itself. A request with it:
 - lists **every** session here with a terminal, not only those in tmux. One
   outside tmux (Claude run straight in Terminal or iTerm, say) comes with
   `tmux: null` and `controllable: false`: its state, context and turns can be
-  followed, but it has no screen to show and nothing reaches its keyboard, so
-  `/screen`, `/input`, `/type`, `/keys`, `/command`, `/stop` and `/hand` are
-  refused with a 409 that says so. The director's key still sees only the
+  followed, but nothing reaches its keyboard, so `/input`, `/type`, `/keys`,
+  `/command`, `/stop` and `/hand` are refused with a 409 that says so. With no
+  terminal to read, its `/screen` is its last two turns as Claude Code's
+  terminal shows them (each prompt, the tools it used, what it said, wrapped at
+  80 columns, the newest at the foot), with `from: "transcript"`, no choices
+  and `ansi: null`. On a synced machine this machine makes it from the turns
+  the tracker there answers for. The director's key still sees only the
   sessions in tmux;
 - may type into, press keys in, run a command in and stop **any** session here
   in tmux, not only the director's. `director pause` doesn't hold it, and it needs no

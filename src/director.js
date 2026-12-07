@@ -62,12 +62,51 @@ const LIST_MS = 6000;
 const PROMPTS_MS = 90_000;
 // How long a session listed on a synced machine is remembered as there, so what is done to it goes straight there.
 const ELSEWHERE_KEEP_MS = 24 * 3600e3;
+// What a session outside tmux shows for a screen: its last turns, lines as wide as a terminal's, and at most so many.
+const SCREEN_TURNS = 2, SCREEN_COLS = 80, SCREEN_LINES = 60;
 // Seconds a start waits for Claude to come up, and after which one still not up is given up (a test says sooner).
 const LAUNCH_S = (process.env.CLAUDE_TRACKER_DIRECTOR_LAUNCH_S || '30,600').split(',').map(Number);
 const LAUNCH_WAIT_MS = (LAUNCH_S[0] > 0 ? LAUNCH_S[0] : 30) * 1000;
 const LAUNCH_GIVE_UP_MS = LAUNCH_S[1] > 0 ? LAUNCH_S[1] * 1000 : LAUNCH_WAIT_MS * 20;
 
 const clip = (s, n) => { s = String(s ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
+
+/** Text as a terminal of SCREEN_COLS shows it: each line wrapped at a space where there is one. */
+function wrap(text, lead = '') {
+  const out = [];
+  String(text ?? '').split('\n').forEach((para, i) => {
+    let line = `${i ? ' '.repeat(lead.length) : lead}${para.trimEnd()}`;
+    while (line.length > SCREEN_COLS) {
+      const cut = line.lastIndexOf(' ', SCREEN_COLS);
+      const at = cut > lead.length + 10 ? cut : SCREEN_COLS;
+      out.push(line.slice(0, at).trimEnd());
+      line = ' '.repeat(lead.length) + line.slice(at).trimStart();
+    }
+    out.push(line);
+  });
+  return out;
+}
+
+/**
+ * Turns as Claude Code's terminal shows them - each prompt, the tools it used,
+ * what it said - for a session with no terminal to read. The newest is at the
+ * foot, as on a screen, and only the last SCREEN_LINES are kept.
+ */
+function asScreen(turns, ansi = false) {
+  const lines = [];
+  for (const t of turns) {
+    if (lines.length) lines.push('');
+    if (t.prompt) lines.push(...wrap(t.prompt, '> ').slice(0, 8), '');
+    const tools = t.tools ?? [];
+    if (tools.length > 8) lines.push(`  … ${tools.length - 8} more`);
+    for (const x of tools.slice(-8)) lines.push(...wrap(clip(`${x.verb} ${x.what ?? ''}`, SCREEN_COLS * 2), '⏺ '));
+    if (t.answer) lines.push(...wrap(t.answer, '⏺ '));
+    if (t.error) lines.push(`  ⎿ ${t.error.kind ?? 'error'}`);
+    if (t.interrupted) lines.push('  ⎿ Interrupted');
+  }
+  const text = (lines.length ? lines.slice(-SCREEN_LINES) : ['(nothing asked yet)']).join('\n');
+  return { text, ...(ansi ? { ansi: null } : {}), choices: [], from: 'transcript' };
+}
 
 /** A key, made the first time: 64 hex characters in a file only this user can read. */
 function keyIn(file) {
@@ -743,7 +782,16 @@ export function startDirector({ hands, log = () => {} }) {
     return out;
   }
 
+  /**
+   * What a session's screen shows. One in tmux: the terminal, as it is. One
+   * outside it has no terminal to read, so its last turns stand in, as the
+   * terminal would have shown them - `from: 'transcript'`, and nothing to press.
+   */
   async function screenOf(s, ansi) {
+    if (!s.pane) {
+      const t = turnIndex(s.sessionId);
+      return asScreen(t ? turnsOf(s, Math.max(0, t.starts.length - SCREEN_TURNS), SCREEN_TURNS).turns : [], ansi);
+    }
     const r = await hands.act({ op: 'screen', sessionId: s.sessionId, ...(ansi ? { ansi: true } : {}) });
     return { text: r.screen.text, ...(ansi ? { ansi: r.screen.ansi ?? null } : {}), choices: choicesOf(r.screen) };
   }
@@ -777,7 +825,8 @@ export function startDirector({ hands, log = () => {} }) {
 
   /* --- the owner's other machines ------------------------------------------------- */
 
-  const elsewhere = new Map();   // session id -> { machine, at }: the synced machine it was last listed on
+  const elsewhere = new Map();   // session id -> { machine, at, tmux }: the synced machine it was last listed on, and its tmux session there
+  const tails = new Map();       // session id there, outside tmux -> how many of its turns come before the ones its screen shows
   const here = () => ({ ...hands.here(), here: true });
   const there = (p) => ({ id: p.id, name: p.name, here: false });
 
@@ -793,9 +842,28 @@ export function startDirector({ hands, log = () => {} }) {
     const now = Date.now();
     for (const [id, w] of elsewhere) if ((full && w.machine === p.id) || now - w.at > ELSEWHERE_KEEP_MS) elsewhere.delete(id);
     return (Array.isArray(list) ? list : []).filter((s) => typeof s?.id === 'string').map((s) => {
-      elsewhere.set(s.id, { machine: p.id, at: now });
+      elsewhere.set(s.id, { machine: p.id, at: now, tmux: s.tmux });
       return { ...s, owner: 'owner', thread: bridge?.threadOf(s.id, p.id) ?? null, machine: there(p) };
     });
+  }
+
+  /**
+   * The screen of a synced machine's session outside tmux, made here from its
+   * last turns, which any tracker there that lists it answers for: read from
+   * where its screen began last time, so only the newest turns are read again.
+   */
+  async function screenThere(p, id, ansi) {
+    let after = tails.get(id) ?? 0;
+    let last = [];
+    for (let page = 0; page < 50; page++) {
+      const r = await peerCall(p, { ask: 'turns', id, after, limit: 100 }, LIST_MS);
+      last = [...last, ...r.turns].slice(-SCREEN_TURNS);
+      if (r.turns.length < 100) break;
+      after = r.next;
+    }
+    for (const k of tails.keys()) if (!elsewhere.has(k)) tails.delete(k);
+    tails.set(id, Math.max(0, (last[0]?.n ?? 1) - 1));
+    return asScreen(last, ansi);
   }
 
   /** Every synced machine with its sessions: null from one that can't be reached, is too old to say, or didn't answer in time. */
@@ -1043,11 +1111,13 @@ export function startDirector({ hands, log = () => {} }) {
       if (op === 'hand' && !owner) throw new Refused(403, 'only the owner hands a session over');
       const at = await locate(id, owner);
       const s = at.s;
-      // Read here, its turns come from its transcript; anything else needs its tmux pane.
-      if (s && op !== 'turns') drivable(s);
+      // Read here, its turns and screen come from its transcript when it has no tmux pane; anything else needs one.
+      if (s && op !== 'turns' && op !== 'screen') drivable(s);
       if (get && op === 'screen') {
         const ansi = ['1', 'true'].includes(url.searchParams.get('ansi') ?? '');
-        return s ? screenOf(s, ansi) : peerCall(at.p, { ask: 'screen', id, ansi });
+        if (s) return screenOf(s, ansi);
+        // Listed there with no tmux session (null, not missing, which a tracker from before says).
+        return elsewhere.get(id)?.tmux === null ? screenThere(at.p, id, ansi) : peerCall(at.p, { ask: 'screen', id, ansi });
       }
       if (get && op === 'turns') {
         const after = whole(url.searchParams.get('after'), 0, Number.MAX_SAFE_INTEGER, 0);
