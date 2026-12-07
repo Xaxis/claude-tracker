@@ -627,9 +627,13 @@ from there.
     `CLAUDE_CODE_OAUTH_TOKEN` in the env file. Only that variable is passed on,
     in a file the shell reads and deletes; it is never typed or shown.
   - Failover never touches that profile.
-  - A start is refused, saying what to do, until the token is there, the profile
-    has been run once (`CLAUDE_CONFIG_DIR=<profile> claude`, to pick a theme)
-    and the folder is trusted in it.
+  - A start is refused, saying what to do, until the token is there and the
+    profile has been run once (`CLAUDE_CONFIG_DIR=<profile> claude`, to pick a
+    theme).
+  - Whether a folder is trusted there is Claude Code's call, made as it starts.
+    A start that stops to ask is refused, saying to answer it once in that
+    profile. Trusting a git repo trusts its worktrees too; trusting a folder
+    above a repo does not (Claude Code 2.1.337).
 - **A Director thread** in the channel carries its brief, and the decisions it
   needs from you with a button for each choice. A tap, a `;1` reply or a message
   there goes back to it as an event.

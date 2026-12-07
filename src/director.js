@@ -396,7 +396,9 @@ export function startDirector({ hands, log = () => {} }) {
     if (screen.options?.length) {
       const d = screen.dialog;
       const asked = d ? [d.title, ...d.body.slice(0, 3).map((x) => x.text)].join(' ') : screen.text.split('\n').filter(Boolean).slice(-6).join(' / ');
-      return { state: 'asking', why: `Claude asked something before it started, so it was closed: ${clip(asked, 400)}` };
+      // On an account's own profile no one is there to answer: the owner does, once, as setting it up did.
+      const answer = l.profile ? ` - answer it once in ${tilde(l.profile)}: run \`CLAUDE_CONFIG_DIR=${tilde(l.profile)} claude\` in that folder, or in the git repo it is a worktree of, since trusting a repo trusts its worktrees` : '';
+      return { state: 'asking', why: `Claude asked something before it started, so it was closed: ${clip(asked, 400)}${answer}` };
     }
     return { state: 'starting' };
   }
@@ -545,10 +547,12 @@ export function startDirector({ hands, log = () => {} }) {
 
   /**
    * What a session on one of its accounts starts with: the account's own
-   * profile and token. Refused, saying what to do, until both are ready - a
-   * first start would stop on Claude Code's own questions, unseen.
+   * profile and token. Refused, saying what to do, until both are ready. Whether
+   * a folder is trusted there is Claude Code's call, made as it starts: its rule
+   * changes between versions (2.1.337 stopped counting a trusted folder above a
+   * git repo), so a start that stops to ask is refused saying how to answer it.
    */
-  function accountEnv(name, dir) {
+  function accountEnv(name) {
     const accounts = accountsOf();
     const names = Object.keys(accounts);
     if (name == null) {
@@ -563,13 +567,7 @@ export function startDirector({ hands, log = () => {} }) {
     if (!token) throw new Refused(409, `account ${name} has no token yet: CLAUDE_CODE_OAUTH_TOKEN in ${tilde(envFile)}`);
     if (!/^[\w.~+/=-]+$/.test(token)) throw new Refused(409, `the token in ${tilde(envFile)} does not look like one`);
     const cfg = readJson(path.join(profile, '.claude.json'));
-    const setUp = `run \`CLAUDE_CONFIG_DIR=${tilde(profile)} claude\` once in your projects folder, with its token set, to choose a theme and trust the folder`;
-    if (!cfg?.hasCompletedOnboarding) throw new Refused(409, `${tilde(profile)} is not set up yet: ${setUp}`);
-    // Trusting a folder trusts what is in it - as Claude sees it, through any symlink.
-    const real = (p) => { try { return fs.realpathSync(p); } catch { return p; } };
-    const here = real(dir);
-    const trusted = Object.entries(cfg.projects ?? {}).some(([p, v]) => v?.hasTrustDialogAccepted && [p, real(p)].some((t) => here === t || here.startsWith(`${t}/`)));
-    if (!trusted) throw new Refused(409, `${tilde(dir)} is not trusted in ${tilde(profile)}: ${setUp}`);
+    if (!cfg?.hasCompletedOnboarding) throw new Refused(409, `${tilde(profile)} is not set up yet: run \`CLAUDE_CONFIG_DIR=${tilde(profile)} claude\` once, with its token set, to choose a theme`);
     return { CLAUDE_CONFIG_DIR: profile, CLAUDE_CODE_OAUTH_TOKEN: token };
   }
 
@@ -582,10 +580,10 @@ export function startDirector({ hands, log = () => {} }) {
     const model = body.model == null ? null : str(body.model, 'model', 64);
     if (model && !/^[A-Za-z0-9._[\]-]+$/.test(model)) throw new Refused(400, 'model: a model name, such as opus or claude-opus-5-5');
     const prompt = body.prompt == null ? null : str(body.prompt, 'prompt', BODY_MAX);
-    const env = accountEnv(body.account ?? null, path.resolve(cwd.replace(/^~(?=\/|$)/, HOME)));
+    const env = accountEnv(body.account ?? null);
     let r;
     try { r = await hands.act({ op: 'launch', dir: cwd, name, model, env }); } catch (err) { throw new Refused(400, err.message); }
-    const l = { pane: r.pane, socket: r.socket, tmux: r.tmux, cwd: r.dir, prompt: prompt?.trim() ? prompt : null, at: Date.now(), checking: true };
+    const l = { pane: r.pane, socket: r.socket, tmux: r.tmux, cwd: r.dir, prompt: prompt?.trim() ? prompt : null, at: Date.now(), checking: true, profile: env?.CLAUDE_CONFIG_DIR ?? null };
     let s = await new Promise((resolve) => {
       l.found = resolve;
       launches.set(r.pane, l);

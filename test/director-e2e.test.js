@@ -363,7 +363,7 @@ test('stop ends it with /exit, and it is gone', { skip: !hasTmux, timeout: 60_00
   assert.ok(!/director/.test(log.replace(/director\.key/g, '')), `nothing went wrong: ${log}`);
 });
 
-test('on an account of its own: refused until its token, profile and folder are ready, and the token reaches Claude alone', { skip: !hasTmux, timeout: 60_000 }, async () => {
+test('on an account of its own: refused until its token and profile are ready, told how to answer what Claude asks there, and the token reaches Claude alone', { skip: !hasTmux, timeout: 60_000 }, async () => {
   const envFile = path.join(home, 'bot.env');
   const profile = path.join(home, '.claude-bot');
   fs.writeFileSync(path.join(data, 'director.json'), JSON.stringify({ accounts: { bot: { env: envFile, profile } } }));
@@ -380,10 +380,16 @@ test('on an account of its own: refused until its token, profile and folder are 
   fs.writeFileSync(envFile, 'DATABASE_URL=postgres://secret\nexport CLAUDE_CODE_OAUTH_TOKEN="sk-ant-oat01-TEST_token-123"\n', { mode: 0o600 });
   await refused({ account: 'bot' }, 409, /not set up yet/);
   fs.mkdirSync(profile, { recursive: true });
+  // Set up, and nothing trusted in it: whether a folder is, is Claude's to say as it starts.
   fs.writeFileSync(path.join(profile, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: {} }));
-  await refused({ account: 'bot' }, 409, /not trusted/);
-  fs.writeFileSync(path.join(profile, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [path.join(home, 'work')]: { hasTrustDialogAccepted: true } } }));
-  // Named through a symlink, it is the folder Claude trusts all the same.
+  const untrusted = path.join(home, 'work', 'gamma-new');
+  fs.mkdirSync(untrusted, { recursive: true });
+  fs.writeFileSync(path.join(untrusted, '.fake-start'), JSON.stringify({ then: 'ask' }));
+  const asked = await api('POST', '/sessions', { cwd: untrusted, account: 'bot', name: 'gamma-new' });
+  assert.equal(asked.status, 409, JSON.stringify(asked.body));
+  assert.match(asked.body.error, /^Claude asked something before it started, so it was closed: Accessing workspace:.*trust.* - answer it once in ~\/\.claude-bot: run `CLAUDE_CONFIG_DIR=~\/\.claude-bot claude` in that folder, or in the git repo it is a worktree of/);
+  await until('the start that asked closed', () => tmux('has-session', '-t', '=gamma-new').status !== 0);
+  // Named through a symlink, it is the folder all the same.
   fs.symlinkSync(path.join(home, 'work'), path.join(home, 'linked'));
   const r = await ok('POST', '/sessions', { cwd: path.join(home, 'linked', 'gamma'), account: 'bot', name: 'gamma-bot', prompt: 'hello from its own account' });
   // Its profile has never been used for more than a theme and a trusted folder: no projects/ yet, as Claude Code leaves it.
@@ -422,6 +428,7 @@ test('a start that will not come up is given up, its pane closed, saying why', {
   assert.match(died.body.error, /^Claude ended before it started: .*the fake could not start/);
   assert.equal(asked.status, 409, JSON.stringify(asked.body));
   assert.match(asked.body.error, /^Claude asked something before it started, so it was closed: Accessing workspace:.*trust/);
+  assert.doesNotMatch(asked.body.error, /answer it once/, 'on the owner\'s own profile, nothing more to say');
   await gone('delta-dir');
   await gone('eps-dir');
   // Not up yet: pending, then given up once it asks, or once it has taken far too long.
