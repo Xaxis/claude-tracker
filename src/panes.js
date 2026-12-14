@@ -135,7 +135,24 @@ function registered(fresh = false) {
       if (!prev || (s.updatedAt ?? 0) > (prev.s.updatedAt ?? 0)) byPid.set(s.pid, { profile, s, file: path.join(profile.sessionsDir, n) });
     }
   }
-  return byPid;
+  return onePerSession(byPid);
+}
+
+/**
+ * One process per session. A Claude suspended with ^Z stays alive and registered,
+ * and the `claude --continue` started after it names the same session: listed
+ * twice, it reads as two sessions and a reader keyed by session id refuses the list.
+ * The one that wrote its entry last is the one in use.
+ */
+export function onePerSession(byPid) {
+  const at = (s) => s.updatedAt ?? s.startedAt ?? 0;
+  const best = new Map();
+  for (const [pid, e] of byPid) {
+    const was = best.get(e.s.sessionId);
+    if (!was || at(e.s) > at(was[1].s) || (at(e.s) === at(was[1].s) && (e.s.startedAt ?? 0) > (was[1].s.startedAt ?? 0)))
+      best.set(e.s.sessionId, [pid, e]);
+  }
+  return new Map(best.values());
 }
 
 /** Where a session's transcript is: under its launch directory's slug, or wherever it is. */

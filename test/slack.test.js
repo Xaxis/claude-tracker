@@ -7,7 +7,7 @@ import path from 'node:path';
 process.env.CLAUDE_TRACKER_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-slack-unit-'));
 test.after(() => fs.rmSync(process.env.CLAUDE_TRACKER_DIR, { recursive: true, force: true }));
 const { toMrkdwn, split, fromSlack, escape, readMessage } = await import('../src/slack.js');
-const { screenOptions, screenDialog, inputBox, parseKeys, readEntry, toolSummary, resolveDir } = await import('../src/panes.js');
+const { screenOptions, screenDialog, inputBox, parseKeys, readEntry, toolSummary, resolveDir, onePerSession } = await import('../src/panes.js');
 const { toolsLine, parseControl } = await import('../src/bridge.js');
 
 /* Screens as Claude Code 2.1.312 drew them, captured from a real session. */
@@ -172,6 +172,21 @@ test('transcripts: a title the person gave outranks the generated one', () => {
   readEntry({ type: 'custom-title', customTitle: 'Mine' }, st);
   readEntry({ type: 'ai-title', aiTitle: 'Newer generated' }, st);
   assert.equal(st.title, 'Mine');
+});
+
+test('a session suspended with ^Z and continued in a new process is listed once, as the process in use', () => {
+  const e = (pid, sessionId, startedAt, updatedAt) => [pid, { s: { pid, sessionId, startedAt, updatedAt } }];
+  const byPid = new Map([
+    e(3851546, 'ravn', Date.parse('2026-12-06T15:38Z'), Date.parse('2026-12-13T02:44Z')),   // suspended
+    e(3750663, 'ravn', Date.parse('2026-12-13T15:14Z'), Date.parse('2026-12-14T16:47Z')),   // --continue
+    e(42, 'other', 1, 2),
+  ]);
+  const one = onePerSession(byPid);
+  assert.deepEqual([...one.keys()].sort((a, b) => a - b), [42, 3750663]);
+  assert.equal(one.get(3750663), byPid.get(3750663));
+  // Brought back with fg and used again, the old process is the one shown.
+  byPid.get(3851546).s.updatedAt = Date.parse('2026-12-14T18:00Z');
+  assert.deepEqual([...onePerSession(byPid).keys()].sort((a, b) => a - b), [42, 3851546]);
 });
 
 test('a turn\'s tools as one line', () => {
