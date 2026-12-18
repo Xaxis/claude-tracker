@@ -43,8 +43,8 @@ function transcripts(profileDir) {
 const cut = (t) => (t.length > TEXT_MAX ? t.slice(0, TEXT_MAX) : t);
 
 /**
- * A matched line with only what says what it is: a title, or a user line with
- * its text. A tool result is kept as a bare marker, so the reader still knows
+ * A matched line with only what says what it is: a title, a user line with
+ * its text, or a message typed while the session was busy. A tool result is kept as a bare marker, so the reader still knows
  * the line was no prompt. Null for anything else.
  */
 export function slim(line) {
@@ -53,6 +53,21 @@ export function slim(line) {
   if (!j || typeof j !== 'object' || typeof j.sessionId !== 'string') return null;
   if (j.type === 'ai-title' || j.type === 'custom-title') {
     return { type: j.type, sessionId: j.sessionId, aiTitle: j.aiTitle, customTitle: j.customTitle };
+  }
+  // What the owner typed while the session was busy: Claude Code keeps it as a queued command,
+  // not a user line. Sent as itself, its text cut like a prompt's.
+  const q = j.type === 'attachment' ? j.attachment : null;
+  if (q?.type === 'queued_command' && q.origin?.kind === 'human') {
+    const p = q.prompt;
+    const prompt = typeof p === 'string' ? cut(p)
+      : Array.isArray(p) ? p.flatMap((b) => (b?.type === 'text' && typeof b.text === 'string' ? [{ type: 'text', text: cut(b.text) }] : []))
+      : null;
+    return {
+      type: 'attachment', sessionId: j.sessionId,
+      isSidechain: j.isSidechain, isMeta: j.isMeta, entrypoint: j.entrypoint,
+      cwd: j.cwd, timestamp: j.timestamp, gitBranch: j.gitBranch,
+      attachment: { type: 'queued_command', prompt, commandMode: q.commandMode, origin: { kind: 'human' } },
+    };
   }
   if (j.type !== 'user' || j.origin?.kind !== 'human') return null;
   const c = j.message?.content;
@@ -143,5 +158,7 @@ export function ownerLines({ cursor = {}, since = 0, budget = 256 * 1024 ** 2, m
     behind += st.size - to;
     next[file] = { offset: to };
   }
-  return { lines, cursor: next, behind, home: HOME };
+  // `queued`: these lines include what the owner typed while a session was busy (from
+  // 2026-12-18), so a reader that missed them may read its last days again once.
+  return { lines, cursor: next, behind, home: HOME, queued: true };
 }

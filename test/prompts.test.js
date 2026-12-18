@@ -30,6 +30,22 @@ test('a kept line says what it is and nothing more: no image, no tool output, no
   assert.equal(slim('{"kind":"human" not json'), null);
 });
 
+test('a message typed while the session was busy is kept, as Claude Code queued it', () => {
+  const queued = (prompt, origin = { kind: 'human' }) => JSON.stringify({
+    type: 'attachment', sessionId: 's1', cwd: '/Users/me/Projects/app', timestamp: '2026-12-07T10:05:00.000Z', gitBranch: 'main', entrypoint: 'cli',
+    attachment: { type: 'queued_command', prompt, commandMode: 'prompt', origin, humanTurn: true, source_uuid: 'x' },
+  });
+  assert.deepEqual(slim(queued('and the sidebar too')), {
+    type: 'attachment', sessionId: 's1', isSidechain: undefined, isMeta: undefined, entrypoint: 'cli',
+    cwd: '/Users/me/Projects/app', timestamp: '2026-12-07T10:05:00.000Z', gitBranch: 'main',
+    attachment: { type: 'queued_command', prompt: 'and the sidebar too', commandMode: 'prompt', origin: { kind: 'human' } },
+  });
+  assert.deepEqual(slim(queued([{ type: 'text', text: 'see this' }, { type: 'image', source: { data: 'x'.repeat(9000) } }])).attachment.prompt, [{ type: 'text', text: 'see this' }]);
+  assert.equal(slim(queued('x'.repeat(20_000))).attachment.prompt.length, 8000);
+  // Not the owner's: a task's own notice.
+  assert.equal(slim(queued('a task finished', { kind: 'task-notification' })), null);
+});
+
 test('read a pass at a time from where the reader left off, stopping once the answer is big enough', () => {
   const prof = path.join(root, '.claude');
   const dir = path.join(prof, 'projects', '-Users-me-Projects-app');
