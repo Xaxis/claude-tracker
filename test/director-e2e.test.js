@@ -200,6 +200,31 @@ test('a prompt is an event with its choices; a message for it is held; a choice 
   assert.ok(p.indexOf('after the prompt') > p.indexOf('ASK to run ls'));
 });
 
+test('a message is sent when its box empties, however slowly Claude draws that, and only then', { skip: !hasTmux, timeout: 90_000 }, async () => {
+  const folder = (name, start) => {
+    const d = path.join(home, 'work', name);
+    fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(d, '.fake-start'), JSON.stringify(start));
+    return d;
+  };
+  // As a Claude Code using 3 GB does: the message taken at once, its box still drawn full a while.
+  const slowCwd = folder('slow-draw', { redraw: 1500 });
+  const deafCwd = folder('deaf-enter', { enter: 'ignore' });
+  const [slow, deaf] = await Promise.all([
+    ok('POST', '/sessions', { cwd: slowCwd, name: 'slow-draw' }),
+    ok('POST', '/sessions', { cwd: deafCwd, name: 'deaf-enter' }),
+  ]);
+  try {
+    assert.deepEqual(await ok('POST', `/sessions/${slow.id}/type`, { text: 'drawn late' }), { sent: true, queued: false });
+    assert.ok(prompts(transcriptOf(slowCwd, slow.id)).includes('drawn late'));
+    // Enter that does nothing leaves it in the box: not sent, and said so.
+    assert.deepEqual(await ok('POST', `/sessions/${deaf.id}/type`, { text: 'never sent' }), { sent: false, queued: false });
+    assert.ok(!prompts(transcriptOf(deafCwd, deaf.id)).includes('never sent'));
+  } finally {
+    for (const n of ['slow-draw', 'deaf-enter']) tmux('kill-session', '-t', `=${n}`);
+  }
+});
+
 test('keys by name, a slash command, and the Ctrl-C it never sends', { skip: !hasTmux, timeout: 60_000 }, async () => {
   await until('idle again', async () => (await ok('GET', `/sessions/${t.id}`)).state === 'idle');
   const bad = await api('POST', `/sessions/${t.id}/keys`, { keys: ['ctrl-c'] });

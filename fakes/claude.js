@@ -23,6 +23,9 @@ import path from 'node:path';
  * A `.fake-start` file in its folder, `{ "after": ms, "then": "ask" | "die" | "hang" }`,
  * has it wait, then stop on a question before it registers (as Claude Code
  * asks to trust a folder), fail before it ever does, or never get going.
+ * `"redraw": ms` has it take a message at once but still draw it in its box
+ * for that long, as a Claude Code using gigabytes of memory does; `"enter":
+ * "ignore"` has Enter do nothing, so what is typed stays in the box unsent.
  */
 const [profile, sessionId, cwd] = process.argv.slice(2);
 const slug = cwd.replace(/[^a-zA-Z0-9]/g, '-');
@@ -50,7 +53,10 @@ const write = (e) => {
 };
 const say = (text, tools = []) => write({ type: 'assistant', message: { content: [...tools, { type: 'text', text }] } });
 
+let drawAfter = 0, drawLater = null;
 function draw() {
+  // Slow to draw: what it shows now stays on screen until then.
+  if (Date.now() < drawAfter) { drawLater ??= setTimeout(() => { drawLater = null; draw(); }, drawAfter - Date.now()); return; }
   const rule = '─'.repeat(50);
   let out = '\x1b[2J\x1b[H';
   for (const l of log.slice(-8)) out += `${l}\r\n`;
@@ -185,7 +191,11 @@ process.stdin.on('data', (d) => {
     if (trusting && ch === '2') { process.stdout.write('\r\nClaude Code didn\'t start because this folder isn\'t trusted.\r\n'); process.exit(1); }
     trusting = false;
     if (menu && /[12]/.test(ch)) { const yes = ch === '1'; menu = null; say(yes ? 'approved' : 'denied'); setStatus('idle'); continue; }
-    if (ch === '\r') { const t = input; input = ''; if (t.trim()) submit(t); else draw(); continue; }
+    if (ch === '\r') {
+      if (start?.enter === 'ignore') continue;
+      if (start?.redraw) drawAfter = Date.now() + start.redraw;
+      const t = input; input = ''; if (t.trim()) submit(t); else draw(); continue;
+    }
     if (ch === '\x15') { input = input.includes('\n') ? input.slice(0, input.lastIndexOf('\n') + 1) : ''; draw(); continue; }   // Ctrl-U
     if (ch === '\x7f') { input = input.slice(0, -1); draw(); continue; }        // Backspace
     if (ch === '\x05') continue;                                               // Ctrl-E

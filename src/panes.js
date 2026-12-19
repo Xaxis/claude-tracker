@@ -461,6 +461,9 @@ export function screenDialog(screen) {
  * lines from the `❯` prompt down to the rule under it. A dim line straight
  * after the prompt is the placeholder, not something typed.
  */
+/** How long a typed message's box has to empty before it is said not to have gone. */
+const SENT_WITHIN_MS = 4000;
+
 export function inputBox(rawScreen) {
   const lines = rawScreen.split('\n');
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -875,9 +878,24 @@ export function startPanes({ onSessions = () => {}, onItems = () => {} } = {}) {
     }
     await sleep(150 + Math.min(1500, text.length / 10));
     await send(s, ['Enter']);
+    return { cleared, sent: await boxEmpties(s) };
+  }
+
+  /**
+   * Sent once its input box is empty. Claude Code can take a while to draw
+   * that: one using 3 GB had taken a message but still showed it in its
+   * box 400 ms later. So it is looked at again, for a few seconds, before
+   * saying the message is still there.
+   */
+  async function boxEmpties(s, within = SENT_WITHIN_MS) {
+    const until = Date.now() + within;
     await sleep(400);
-    const after = inputBox(await capture(s, true).catch(() => ''));
-    return { cleared, sent: !after?.text };
+    for (;;) {
+      const box = inputBox(await capture(s, true).catch(() => ''));
+      if (!box?.text) return true;
+      if (Date.now() >= until) return false;
+      await sleep(250);
+    }
   }
 
   /**
