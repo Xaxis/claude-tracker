@@ -257,6 +257,12 @@ WHEN OLD.ts IS NOT NEW.ts OR OLD.config_dir IS NOT NEW.config_dir OR OLD.account
 BEGIN INSERT INTO revs (name, n) VALUES ('resolver', 1) ON CONFLICT (name) DO UPDATE SET n = n + 1; END;
 CREATE TRIGGER IF NOT EXISTS account_observations_rev_delete AFTER DELETE ON account_observations
 BEGIN INSERT INTO revs (name, n) VALUES ('resolver', 1) ON CONFLICT (name) DO UPDATE SET n = n + 1; END;
+-- Sightings are only ever added, and the tracker reads only the new ones (accounts.js); should one change or go, all again.
+CREATE TRIGGER IF NOT EXISTS account_observations_edit_update AFTER UPDATE ON account_observations
+WHEN OLD.ts IS NOT NEW.ts OR OLD.config_dir IS NOT NEW.config_dir OR OLD.account_uuid IS NOT NEW.account_uuid
+BEGIN INSERT INTO revs (name, n) VALUES ('observations', 1) ON CONFLICT (name) DO UPDATE SET n = n + 1; END;
+CREATE TRIGGER IF NOT EXISTS account_observations_edit_delete AFTER DELETE ON account_observations
+BEGIN INSERT INTO revs (name, n) VALUES ('observations', 1) ON CONFLICT (name) DO UPDATE SET n = n + 1; END;
 CREATE TRIGGER IF NOT EXISTS accounts_rev_insert AFTER INSERT ON accounts
 BEGIN INSERT INTO revs (name, n) VALUES ('resolver', 1) ON CONFLICT (name) DO UPDATE SET n = n + 1; END;
 CREATE TRIGGER IF NOT EXISTS accounts_rev_update AFTER UPDATE ON accounts

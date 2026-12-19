@@ -211,24 +211,69 @@ function blockedIntervals() {
 }
 
 /**
- * Every observation, in time order, as profile timeline points (those that name a
- * profile) and as global anchors (all of them). Read again only when the table
- * changed, which the resolver's count says (db.js): reading and sorting a
- * quarter-million rows, twice, on every sync batch was most of what attributing
- * sessions cost.
+ * A sighting vouches for a profile only while it was being watched. The
+ * tracker records one at least every 10 minutes while it runs, so a longer gap
+ * means nobody was looking - and an isolated old snapshot must not claim
+ * months of history it knows nothing about.
  */
-let obsCache = { d: null, rev: null, points: null, anchors: null };
-function observationsByTime(d) {
-  const rev = d.prepare("SELECT n FROM revs WHERE name = 'resolver'").get()?.n ?? 0;
-  if (obsCache.d === d && obsCache.rev === rev) return obsCache;
-  const rows = d.prepare('SELECT ts, config_dir, account_uuid FROM account_observations').all();
-  const points = [], anchors = [];
-  for (const r of rows) {
-    if (r.config_dir) points.push({ dir: r.config_dir, ts: r.ts, account: r.account_uuid });
-    anchors.push({ ts: r.ts, account: r.account_uuid });
+const OBS_GAP = 25 * 60_000;
+
+/**
+ * Every observation, in time order: as profile timeline points (those that name a
+ * profile), as global anchors (all of them), by profile (`byDir`), and where each
+ * watched login began in each profile (`starts`: a change of account, or the
+ * first sighting after a gap).
+ *
+ * Kept up with, not read again. Every profile is seen every ten minutes, and
+ * reading every sighting each time - 380,000 on the devbox, once here and once
+ * for the resolver - held the tracker for two to three seconds at a time. Rows
+ * are only ever added; should one change or go, the database counts that
+ * (db.js), and all are read again.
+ */
+let obsCache = null;
+function observations(d) {
+  const revs = new Map(d.prepare("SELECT name, n FROM revs WHERE name IN ('resolver', 'observations')").all().map((r) => [r.name, r.n]));
+  const rev = revs.get('resolver') ?? 0, edits = revs.get('observations') ?? 0;
+  if (obsCache?.d === d && obsCache.rev === rev) return obsCache;
+  let c = obsCache?.d === d && obsCache.edits === edits ? obsCache : null;
+  let rows;
+  for (;;) {
+    c ??= { d, rev, edits, top: 0, n: 0, points: [], anchors: [], byDir: new Map(), starts: new Map() };
+    rows = d.prepare('SELECT rowid id, ts, config_dir, account_uuid FROM account_observations WHERE rowid > ? ORDER BY rowid').all(c.top);
+    // Rows this has not got, below the last it read - numbered anew - and all are read again.
+    if (!c.top || c.n + rows.length === d.prepare('SELECT COUNT(*) n FROM account_observations').get().n) break;
+    c = null;
   }
-  obsCache = { d, rev, points: points.sort((a, b) => a.ts - b.ts), anchors: anchors.sort((a, b) => a.ts - b.ts) };
-  return obsCache;
+  const unsorted = new Set(), grown = new Map();
+  const add = (list, e) => {
+    if (list.length && list[list.length - 1].ts > e.ts) unsorted.add(list);
+    list.push(e);
+  };
+  for (const r of rows) {
+    const e = { dir: r.config_dir, ts: r.ts, account: r.account_uuid };
+    add(c.anchors, e);
+    if (!e.dir) continue;
+    add(c.points, e);
+    let tl = c.byDir.get(e.dir);
+    if (!tl) { tl = []; c.byDir.set(e.dir, tl); }
+    if (!grown.has(e.dir)) grown.set(e.dir, tl.length);
+    add(tl, e);
+  }
+  // Late rows - a peer's, or an old backup's - go in at their time; at the same moment, after those already read.
+  for (const list of unsorted) list.sort((a, b) => a.ts - b.ts);
+  for (const [dir, from] of grown) {
+    const tl = c.byDir.get(dir);
+    const starts = unsorted.has(tl) ? [] : c.starts.get(dir) ?? [];
+    for (let i = unsorted.has(tl) ? 0 : from; i < tl.length; i++) {
+      if (i === 0 || tl[i].account !== tl[i - 1].account || tl[i].ts - tl[i - 1].ts > OBS_GAP) starts.push(tl[i]);
+    }
+    c.starts.set(dir, starts);
+  }
+  c.top = rows.length ? rows[rows.length - 1].id : c.top;
+  c.n += rows.length;
+  c.rev = rev;
+  obsCache = c;
+  return c;
 }
 
 /** Two time-ordered lists as one; at the same moment `a`'s come first when `aFirst`, else `b`'s. */
@@ -267,7 +312,7 @@ export function attributeSessions() {
    * owner (a bridge record, or a recorded signed-in email) are dated evidence
    * about the same profile, and they reach back as far as the transcripts do.
    */
-  const obs = observationsByTime(d);
+  const obs = observations(d);
   const sessionPoints = [];
   for (const r of d.prepare(`
       SELECT first_ts, last_ts, config_dir, account_uuid FROM sessions
@@ -493,7 +538,9 @@ function createResolver(d) {
   // Before the first record, a timeline only speaks if it never names anyone else.
   const soleAccount = (tl) => (tl?.length && tl.every((e) => e.account === tl[0].account) ? tl[0] : null);
 
-  const S = new Map(), W = new Map(), O = new Map(), C = new Map(), F = new Map();
+  const S = new Map(), W = new Map(), C = new Map(), F = new Map();
+  // Who was seen in each profile, and when each watched login there began; shared, so never changed here.
+  const { byDir: O, starts: OC } = observations(d);
   const prev = new Map();
   for (const r of d.prepare('SELECT session_id, ts, email, account_uuid, source, config_dir FROM identity_points ORDER BY ts').all()) {
     const acct = r.account_uuid ?? (r.email ? byEmail.get(r.email.toLowerCase()) : null);
@@ -507,28 +554,15 @@ function createResolver(d) {
     const dir = r.config_dir ?? sessionDir.get(r.session_id);
     if (dir) push(F, dir, r.ts, acct);
   }
-  for (const r of d.prepare("SELECT ts, config_dir, account_uuid FROM account_observations WHERE config_dir != '' ORDER BY ts").all()) {
-    push(O, r.config_dir, r.ts, r.account_uuid);
-  }
-  collapse(S); sortAll(O); collapse(W); collapse(F);
+  collapse(S); collapse(W); collapse(F);
   // The session's own records, before refusals and readings add to S.
   const own = new Map([...S].map(([k, tl]) => [k, tl.slice()]));
 
-  // A sighting vouches for a profile only while it was being watched. The
-  // tracker records one at least every 10 minutes while it runs, so a longer gap
-  // means nobody was looking - and an isolated old snapshot must not claim
-  // months of history it knows nothing about.
-  const OBS_GAP = 25 * 60_000;
   const observedAt = (dir, t) => {
     if (!dir) return null;
     const e = latest(O.get(dir), t);
     return e && t - e.ts <= OBS_GAP ? e : null;
   };
-  // When each watched login began: a change of account, or the first sighting after a gap.
-  const OC = new Map();
-  for (const [dir, tl] of O) {
-    OC.set(dir, tl.filter((e, i) => i === 0 || e.account !== tl[i - 1].account || e.ts - tl[i - 1].ts > OBS_GAP));
-  }
 
   const WEIGHT = { S: 3, O: 2, W: 1, F: 0.5 };
   // Everything known about a session at `t`, newest first; ties go to the
