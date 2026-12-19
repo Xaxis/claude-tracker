@@ -447,6 +447,19 @@ CREATE TABLE IF NOT EXISTS pane_reads (
   at         INTEGER
 );
 
+-- Where each turn of a running session's transcript starts, by byte (see
+-- turns.js), and how far it has been read: so a restart carries on from there
+-- rather than reading transcripts of gigabytes again.
+CREATE TABLE IF NOT EXISTS turn_index (
+  session_id TEXT PRIMARY KEY,
+  path       TEXT NOT NULL,
+  ino        INTEGER,
+  scanned    INTEGER NOT NULL,
+  starts     TEXT NOT NULL,
+  origins    INTEGER NOT NULL DEFAULT 0,
+  at         INTEGER
+);
+
 -- The Slack thread each session is carried in (see bridge.js). A /clear starts
 -- a new conversation in the same pane, which keeps its thread.
 CREATE TABLE IF NOT EXISTS slack_threads (

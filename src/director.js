@@ -3,7 +3,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { DATA_DIR, HOME, ensureDataDir } from './paths.js';
 import { db, getMeta, setMeta } from './db.js';
-import { readEntry, parseKeys } from './panes.js';
+import { parseKeys } from './panes.js';
+import { startTurns } from './turns.js';
 import { checkPriority } from './machine.js';
 import { ownerLines } from './prompts.js';
 
@@ -337,7 +338,7 @@ export function startDirector({ hands, log = () => {} }) {
     clearTimeout(v.doneTimer);
     v.doneTimer = setTimeout(() => {
       if (!over(v.s.status)) return;
-      try { turnDone(v); } catch (err) { log(`director: ${err.message}`); }
+      turnDone(v).catch((err) => log(`director: ${err.message}`));
     }, 1500);
     v.doneTimer.unref?.();
   }
@@ -366,15 +367,15 @@ export function startDirector({ hands, log = () => {} }) {
   }
 
   /** A turn asked since it was last said to be done: said done, with its number and how it ended. A slash command is no turn. */
-  function turnDone(v) {
+  async function turnDone(v) {
     if (!v.prompted) return;
     v.prompted = false;
-    const t = turnIndex(v.s.sessionId);
+    const t = await turnIndex(v.s.sessionId);
     if (!t?.starts.length) return;
     const n = t.starts.length;
     if (v.doneN === n) return;
     v.doneN = n;
-    const turn = readTurns(t, n - 1, 1)[0];
+    const [turn] = await readTurns(t, n - 1, 1);
     emit(v.s.sessionId, 'turn_done', { n, answerPreview: clip(turn?.answer ?? '', 300), ...(turn?.interrupted ? { interrupted: true } : {}), ...(turn?.error ? { error: turn.error } : {}) });
   }
 
@@ -451,88 +452,14 @@ export function startDirector({ hands, log = () => {} }) {
 
   /* --- turns, from the transcript ---------------------------------------------- */
 
-  /**
-   * Where each turn starts in a session's transcript, by byte: found once,
-   * then kept up with. A turn is one prompt a person (or the director) typed
-   * and all that followed it; slash commands are not turns.
-   */
-  const indexes = new Map();
-  function turnIndex(id) {
+  const turns = startTurns();
+  /** Where each turn of a session's transcript starts, caught up with it (turns.js); null before it has one. */
+  async function turnIndex(id) {
     const p = hands.transcript(id);
-    if (!p) return null;
-    let t = indexes.get(id);
-    if (!t || t.path !== p) { t = { path: p, scanned: 0, starts: [], state: {} }; indexes.set(id, t); }
-    let size;
-    try { size = fs.statSync(p).size; } catch { return t; }
-    if (size < t.scanned) { t.scanned = 0; t.starts = []; t.state = {}; }
-    t.scanned = entries(p, t.scanned, size, (e, at) => {
-      if (readEntry(e, t.state).some((i) => i.kind === 'prompt' && !i.command)) t.starts.push(at);
-    });
-    return t;
+    return p ? turns.index(id, p) : null;
   }
-
   /** Turns `from` (0-based) on, at most `limit`: what was asked, what it did, and what it said last. */
-  function readTurns(t, from, limit) {
-    const out = [];
-    for (let i = from; i < Math.min(t.starts.length, from + limit); i++) {
-      const state = { origins: t.state.origins };
-      const turn = { n: i + 1, at: null, prompt: null, answer: null, tools: [] };
-      entries(t.path, t.starts[i], t.starts[i + 1] ?? t.scanned, (e) => {
-        for (const it of readEntry(e, state)) {
-          if (it.kind === 'prompt' && !it.command && turn.prompt == null) { turn.prompt = it.text; turn.at = it.at; }
-          else if (it.kind === 'text') {
-            turn.answer = it.text; turn.tools.push(...it.tools);
-            // Ended on a limit, a lapsed sign-in, an API failure: no answer, and no use nudging until it is over.
-            if (it.failure) turn.error = it.failure; else delete turn.error;
-          }
-          else if (it.kind === 'note' && it.text === 'interrupted') turn.interrupted = true;
-        }
-      }, true);
-      turn.tools = [...turn.tools, ...(state.tools ?? [])].map((x) => ({ verb: x.verb, what: x.what }));
-      out.push(turn);
-    }
-    return out;
-  }
-
-  const USER = Buffer.from('"type":"user"');
-  const RESULT = Buffer.from('"type":"tool_result"');
-  /**
-   * Each whole entry of a transcript between two byte offsets, with where it
-   * starts; returns where the last whole line ended. Tool results - most of a
-   * transcript's bytes, and never part of what is asked or said - are skipped
-   * unread; so is everything but what people typed, unless `all`.
-   */
-  function entries(file, from, to, fn, all = false) {
-    const fd = fs.openSync(file, 'r');
-    const buf = Buffer.allocUnsafe(Math.min(8 * 1024 * 1024, Math.max(65536, to - from)));
-    let pos = from, skipping = false;
-    try {
-      while (pos < to) {
-        const len = fs.readSync(fd, buf, 0, Math.min(buf.length, to - pos), pos);
-        if (!len) break;
-        const end = buf.subarray(0, len).lastIndexOf(10);
-        if (end < 0) {
-          // A line longer than the buffer - a huge tool result - or one still being written.
-          if (len < buf.length) break;
-          pos += len; skipping = true;
-          continue;
-        }
-        let at = 0;
-        if (skipping) { at = buf.indexOf(10) + 1; skipping = false; }
-        while (at <= end) {
-          const nl = buf.indexOf(10, at);
-          const user = buf.subarray(at, nl).indexOf(USER);
-          const wanted = all ? buf[at] === 0x7b : user >= 0;
-          if (wanted && (user < 0 || buf.subarray(at, nl).indexOf(RESULT) < 0)) {
-            try { fn(JSON.parse(buf.toString('utf8', at, nl)), pos + at); } catch { /* not a whole entry */ }
-          }
-          at = nl + 1;
-        }
-        pos += end + 1;
-      }
-    } finally { fs.closeSync(fd); }
-    return pos;
-  }
+  const readTurns = (t, from, limit) => turns.read(t, from, limit);
 
   /* --- acting ------------------------------------------------------------------ */
 
@@ -787,16 +714,16 @@ export function startDirector({ hands, log = () => {} }) {
    */
   async function screenOf(s, ansi) {
     if (!s.pane) {
-      const t = turnIndex(s.sessionId);
-      return asScreen(t ? turnsOf(s, Math.max(0, t.starts.length - SCREEN_TURNS), SCREEN_TURNS).turns : [], ansi);
+      const t = await turnIndex(s.sessionId);
+      return asScreen(t ? (await turnsOf(s, Math.max(0, t.starts.length - SCREEN_TURNS), SCREEN_TURNS)).turns : [], ansi);
     }
     const r = await hands.act({ op: 'screen', sessionId: s.sessionId, ...(ansi ? { ansi: true } : {}) });
     return { text: r.screen.text, ...(ansi ? { ansi: r.screen.ansi ?? null } : {}), choices: choicesOf(r.screen) };
   }
 
-  function turnsOf(s, after, limit) {
-    const t = turnIndex(s.sessionId);
-    const turns = t ? readTurns(t, after, limit) : [];
+  async function turnsOf(s, after, limit) {
+    const t = await turnIndex(s.sessionId);
+    const turns = t ? await readTurns(t, after, limit) : [];
     // The newest turn is done once the session has stopped working on it.
     for (const turn of turns) turn.done = turn.n < t.starts.length || (s.status !== 'busy' && s.status !== 'waiting');
     return { turns, next: turns.at(-1)?.n ?? after };
