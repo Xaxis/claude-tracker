@@ -996,7 +996,7 @@ export function startDirector({ hands, log = () => {} }) {
     const state = s.status === 'busy' ? 'working' : s.status === 'waiting' ? 'waiting' : 'idle';
     return {
       id: s.sessionId, name: s.tmux ?? s.name ?? (path.basename(s.cwd ?? '') || null), title: s.title ?? null,
-      tmux: s.tmux ?? null, cwd: s.cwd ?? null, state,
+      tmux: s.tmux ?? null, cwd: s.cwd ?? null, home: s.home ?? null, state,
       waiting: state === 'waiting' ? await prompt(s, 1) : null,
       context: i.context?.tokens ? { tokens: i.context.tokens, percent: percentOf(i.context) } : null,
       account: i.account ?? null, startedAt: s.startedAt ?? null,

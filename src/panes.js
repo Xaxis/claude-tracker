@@ -553,7 +553,7 @@ export function startPanes({ onSessions = () => {}, onItems = () => {} } = {}) {
   function session(e, where) {
     const r = reads.get(e.s.sessionId);
     return {
-      sessionId: e.s.sessionId, pid: e.s.pid, cwd: r?.state.cwd ?? e.s.cwd ?? null, name: e.s.name ?? null,
+      sessionId: e.s.sessionId, pid: e.s.pid, cwd: r?.state.cwd ?? e.s.cwd ?? null, home: e.s.cwd ?? null, name: e.s.name ?? null,
       title: r?.state.title ?? null, profile: e.profile.name,
       status: e.s.status ?? null, waitingFor: e.s.status === 'waiting' ? e.s.waitingFor ?? 'input' : null,
       statusAt: e.s.statusUpdatedAt ?? e.s.updatedAt ?? null, startedAt: e.s.startedAt ?? null, version: e.s.version ?? null,

@@ -128,6 +128,18 @@ test('the key is made on first start, and nothing gets in without it or from a w
   assert.equal(a.state, 'idle');
   assert.equal(a.tmux, 'alpha');
   assert.equal(a.cwd, t.alphaCwd);
+  assert.equal(a.home, t.alphaCwd, 'home is the folder it was started in');
+  // It cds into a repository inside its folder: where it is moves, where it was started stays.
+  const sub = path.join(t.alphaCwd, 'oc-packages');
+  fs.mkdirSync(sub, { recursive: true });
+  const alphaT = transcriptOf(t.alphaCwd, t.alpha);
+  fs.mkdirSync(path.dirname(alphaT), { recursive: true });
+  const cdTo = (cwd) => fs.appendFileSync(alphaT, JSON.stringify({ type: 'system', subtype: 'informational', content: 'cd', cwd, sessionId: t.alpha, timestamp: new Date().toISOString() }) + '\n');
+  cdTo(sub);
+  const moved = await until('its folder moved', async () => (await ok('GET', '/sessions')).sessions.find((s) => s.id === t.alpha && s.cwd === sub));
+  assert.equal(moved.home, t.alphaCwd, 'home stays where it was started');
+  cdTo(t.alphaCwd);
+  await until('back where it started', async () => (await ok('GET', '/sessions')).sessions.find((s) => s.id === t.alpha && s.cwd === t.alphaCwd));
   assert.match(a.thread, /^https:\/\/test\.slack\.com\/archives\/C1\/p\d+$/);
   t.alphaThread = threadTs(a.thread);
   const w = await api('POST', `/sessions/${t.alpha}/type`, { text: 'not yours' });
