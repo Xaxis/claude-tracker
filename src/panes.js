@@ -35,9 +35,9 @@ const CATCH_UP_ITEMS = 8;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function exec(cmd, args, { input, timeout = 5000 } = {}) {
+function exec(cmd, args, { input, timeout = 5000, maxBuffer = 4 << 20 } = {}) {
   return new Promise((resolve, reject) => {
-    const child = execFile(cmd, args, { encoding: 'utf8', timeout, maxBuffer: 4 << 20 }, (err, stdout, stderr) => {
+    const child = execFile(cmd, args, { encoding: 'utf8', timeout, maxBuffer }, (err, stdout, stderr) => {
       if (err) { err.message = (stderr || err.message).trim(); err.stdout = stdout; reject(err); } else resolve(stdout);
     });
     if (input != null) child.stdin.end(input);
@@ -45,6 +45,54 @@ function exec(cmd, args, { input, timeout = 5000 } = {}) {
 }
 
 const tmux = (socket, args, opts) => exec('tmux', socket ? ['-S', socket, ...args] : args, opts);
+
+/**
+ * Pane captures, those asked for within a few milliseconds of each other done
+ * by one tmux per server: one process, not one each. Overlook asks for every
+ * session's screen at once, and each tmux started from this process blocks it
+ * while the kernel copies its memory map. In the one command line, a mark
+ * after each capture says where it ends; tmux stops at a pane that has gone,
+ * so that one fails and those after it are asked again.
+ */
+export function capturer({ wait = 5, run = tmux } = {}) {
+  const queues = new Map();   // socket -> capture key -> job
+  async function flush(socket, jobs) {
+    while (jobs.length) {
+      const mark = `ct-${crypto.randomBytes(9).toString('hex')}`;
+      const args = [];
+      for (const j of jobs) args.push(...(args.length ? [';'] : []), 'capture-pane', '-p', ...(j.colours ? ['-e'] : []), '-t', j.pane, ';', 'display-message', '-p', mark);
+      let text, failed = null;
+      try { text = await run(socket, args, { timeout: 10_000, maxBuffer: 64 << 20 }); } catch (err) { failed = err; text = err.stdout ?? ''; }
+      const parts = String(text).split(`${mark}\n`);
+      const got = Math.min(parts.length - 1, jobs.length);
+      for (let i = 0; i < got; i++) jobs[i].settle(null, parts[i]);
+      const bad = jobs[got];
+      if (!bad) return;
+      if (!failed || failed.killed || failed.signal || !new RegExp(`${bad.pane}\\b`).test(failed.message)) {
+        for (const j of jobs.slice(got)) j.settle(failed ?? new Error('tmux printed nothing for it'));
+        return;
+      }
+      bad.settle(failed);
+      jobs = jobs.slice(got + 1);
+    }
+  }
+  return (socket, pane, colours = false) => new Promise((resolve, reject) => {
+    let q = queues.get(socket);
+    if (!q) {
+      q = new Map();
+      queues.set(socket, q);
+      setTimeout(() => { queues.delete(socket); flush(socket, [...q.values()]).catch(() => {}); }, wait);
+    }
+    const key = `${pane} ${colours ? 'e' : ''}`;
+    let j = q.get(key);
+    if (!j) {
+      const waiters = [];
+      j = { pane, colours, waiters, settle: (err, v) => { for (const w of waiters) if (err) w.reject(err); else w.resolve(v); } };
+      q.set(key, j);
+    }
+    j.waiters.push({ resolve, reject });
+  });
+}
 
 /* --- what each pane holds --------------------------------------------------- */
 
@@ -67,8 +115,41 @@ async function tmuxSocket(pid) {
   return sock;
 }
 
-/** Terminal, process group and command of each pid, from one ps. */
-async function processes(pids) {
+/**
+ * The terminal a /proc tty number names, as ps names it: `pts/N` for a pseudo-
+ * terminal (major 136 to 143, as tmux's panes all are), `ttyN` for a console.
+ */
+export function ttyName(nr) {
+  if (!nr) return null;
+  const major = (nr >> 8) & 0xfff, minor = (nr & 0xff) | ((nr >> 12) & 0xfff00);
+  if (major >= 136 && major <= 143) return `pts/${(major - 136) * 256 + minor}`;
+  if (major === 4) return minor < 64 ? `tty${minor}` : `ttyS${minor - 64}`;
+  return `${major}:${minor}`;
+}
+
+/**
+ * Terminal, process group and command of each pid, read from /proc. Starting a
+ * ps from this process blocks it while the kernel copies its memory map, which
+ * on the devbox under load took 60 ms a time, several times a second.
+ */
+function fromProc(pids) {
+  const out = new Map();
+  for (const pid of pids) {
+    let stat, cmd;
+    try {
+      stat = fs.readFileSync(`${PROC()}/${pid}/stat`, 'utf8');
+      cmd = fs.readFileSync(`${PROC()}/${pid}/cmdline`, 'utf8');
+    } catch { continue; }   // gone
+    // pid (comm) state ppid pgrp session tty_nr tpgid …: comm can hold spaces and brackets.
+    const f = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+    out.set(Number(pid), { pgid: Number(f[2]), tpgid: Number(f[5]), tty: ttyName(Number(f[4])), args: cmd.split('\0').filter(Boolean).join(' ') });
+  }
+  return out;
+}
+
+/** Terminal, process group and command of each pid: from /proc, or where there is none (a Mac), from one ps. */
+export async function processes(pids) {
+  if (fs.existsSync(`${PROC()}/self/stat`)) return fromProc(pids);
   const out = new Map();
   if (!pids.length) return out;
   let text = '';
@@ -95,8 +176,10 @@ async function panesOf(socket) {
     text = await tmux(socket, ['list-panes', '-a', '-F',
       '#{pane_id}\t#{pane_tty}\t#{session_name}\t#{window_index}\t#{pane_index}\t#{pane_current_command}\t#{session_attached}']);
   } catch (err) {
-    if (err.killed || err.signal) throw err;   // timed out: it has not said there are none
-    return out;                                 // no server there
+    // No server there, so no panes. Anything else - timed out, failed on a loaded box - has not said there are none:
+    // taken as none, every session lost its pane at once.
+    if (/no server running|error connecting to .*\((?:No such file or directory|Connection refused)\)/.test(err.message)) return out;
+    throw err;
   }
   for (const line of text.split('\n')) {
     const [id, tty, session, win, pane, command, attached] = line.split('\t');
@@ -175,7 +258,7 @@ function transcriptOf(profile, sessionId, cwd) {
 
 const short = (s, n) => { s = String(s ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
 // eslint-disable-next-line no-control-regex
-const stripAnsi = (s) => String(s).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '');
+const stripAnsi = (s) => String(s).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '');
 
 /** One tool call, as a few words: what it did and to what. */
 export function toolSummary(block, cwd = null) {
@@ -516,6 +599,7 @@ export function startPanes({ onSessions = () => {}, onItems = () => {} } = {}) {
   let last = '', stopped = false, ticking = false, looked = false;
 
   const d = db();
+  const captured = capturer();
   const getRead = d.prepare('SELECT path, offset FROM pane_reads WHERE session_id = ?');
   const putRead = d.prepare(`INSERT INTO pane_reads (session_id, path, offset, at) VALUES (?, ?, ?, ?)
     ON CONFLICT(session_id) DO UPDATE SET path = excluded.path, offset = excluded.offset, at = excluded.at`);
@@ -728,6 +812,18 @@ export function startPanes({ onSessions = () => {}, onItems = () => {} } = {}) {
   const bySession = (id) => [...live.values()].find((s) => s.sessionId === id) ?? null;
 
   /**
+   * The session as last looked at, for reading its screen. Reading needs no
+   * fresh check, only typing does: one went with every screen, and with every
+   * waiting session listed, a ps and a tmux each.
+   */
+  function seen(id) {
+    const s = bySession(id);
+    if (!s) throw new Error('that session is not running any more');
+    if (!s.controllable) throw new Error(`can't type into it: ${s.why ?? 'it is not in a terminal'}`);
+    return s;
+  }
+
+  /**
    * The session, freshly checked: still registered, still in its pane, still
    * that pane's foreground program. Throws, saying why, if anything is off.
    */
@@ -744,7 +840,7 @@ export function startPanes({ onSessions = () => {}, onItems = () => {} } = {}) {
 
   // `--` before what is sent: a message starting with "-" is not an option of tmux's.
   const send = (s, keys) => tmux(s.socket, ['send-keys', '-t', s.pane, '--', ...keys]);
-  const capture = (s, colours = false) => tmux(s.socket, ['capture-pane', '-p', ...(colours ? ['-e'] : []), '-t', s.pane]);
+  const capture = (s, colours = false) => captured(s.socket, s.pane, colours);
   const literal = (socket, pane, text) => tmux(socket, typing(pane, [{ text }]));
 
   /** Empty the input box without pressing anything that could interrupt or exit. */
@@ -867,9 +963,14 @@ export function startPanes({ onSessions = () => {}, onItems = () => {} } = {}) {
     return { text: await tmux(socket, ['capture-pane', '-p', '-t', pane]), shell: SHELLS.has(p.command) };
   }
 
-  /** What its pane shows; with `ansi`, also as drawn - colours and all, every row kept - for a console to render. */
+  /**
+   * What its pane shows; with `ansi`, also as drawn - colours and all, every row
+   * kept - for a console to render. One capture either way: the text is the
+   * drawing without its colours.
+   */
   async function screen(s, ansi = false) {
-    const [raw, drawn] = await Promise.all([capture(s), ansi ? capture(s, true) : null]);
+    const drawn = await capture(s, ansi);
+    const raw = ansi ? stripAnsi(drawn) : drawn;
     const text = raw.replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trimEnd();
     const waiting = s.status === 'waiting' || !s.status;
     return { text, options: waiting ? screenOptions(text) : [], dialog: waiting ? screenDialog(text) : null, ...(ansi ? { ansi: drawn.replace(/\n$/, '') } : {}) };
@@ -890,6 +991,7 @@ export function startPanes({ onSessions = () => {}, onItems = () => {} } = {}) {
         if (shell) return { screen: { text, options: [], dialog: null }, shell };
         return { screen: { text, options: screenOptions(text), dialog: screenDialog(text) }, shell };
       }
+      if (op.op === 'screen') return { screen: await screen(seen(op.sessionId), !!op.ansi) };
       const s = await check(op.sessionId);
       switch (op.op) {
         case 'type': {
@@ -904,7 +1006,6 @@ export function startPanes({ onSessions = () => {}, onItems = () => {} } = {}) {
         }
         // Typed as at its keyboard: everything in one go, in order, and nothing waited for.
         case 'input': await tmux(s.socket, typing(s.pane, op.seq)); return { ok: true };
-        case 'screen': return { screen: await screen(s, !!op.ansi) };
         default: throw new Error(`unknown action ${op.op}`);
       }
     },
