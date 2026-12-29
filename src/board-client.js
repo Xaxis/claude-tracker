@@ -165,6 +165,8 @@ function connect(dir) {
   };
   edit('.mcp.json', (d) => { (d.mcpServers ??= {}).board = { command: 'claude-tracker', args: ['board', 'mcp'] }; });
   edit('.claude/settings.json', (d) => {
+    // Or Claude Code asks about the server the first time, and leaves it out unless told otherwise.
+    if (!(d.enabledMcpjsonServers ??= []).includes('board')) d.enabledMcpjsonServers.push('board');
     for (const e of HOOKED) {
       const groups = ((d.hooks ??= {})[e] ??= []);
       if (!groups.some((g) => g.hooks?.some((h) => h.command === SH))) groups.push({ hooks: [{ type: 'command', command: SH, timeout: 5 }] });

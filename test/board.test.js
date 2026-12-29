@@ -247,6 +247,7 @@ test('connecting a project keeps what its files hold, and twice changes nothing'
   const first = files();
   const s = JSON.parse(first[1]);
   assert.equal(s.model, 'x');
+  assert.deepEqual(s.enabledMcpjsonServers, ['board']);
   assert.deepEqual(s.hooks.SessionStart.map((g) => g.hooks[0].command === 'mine'), [true, false]);
   assert.equal(JSON.parse(first[0]).mcpServers.board.command, 'claude-tracker');
   assert.equal(a.cli('board', 'connect', dir).status, 0);

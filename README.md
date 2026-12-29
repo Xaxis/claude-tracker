@@ -590,6 +590,11 @@ from there.
     30 s comes back pending: its id arrives with a `started` event, or a
     `launch_failed` event says why it never came up. Once it asks something,
     ends, or is still not up after 10 minutes, it is closed.
+    With a `ref`, your own name for the work, asking again gives back the
+    session already started for it, with its `state` and `again: true`: also
+    while it is starting, after a restart, and once it has `ended`. A new
+    attempt needs a new `ref`; a start that failed before Claude was up does
+    not. The owner's refs and the director's are apart, and are kept 30 days.
   - `POST /sessions/:id/type`, `/keys` (`{ keys: ["2"] }` or `{ choice: 2 }`),
     `/command` (`compact`, `clear`, or `model` with an `arg`) and `/stop`. Stop
     types `/exit` and never sends Ctrl-C.
@@ -608,7 +613,7 @@ from there.
 - **Events.** `GET /events?after=<seq>&wait=<seconds>` is a long poll. It covers:
   a session started, a start that never came up, a turn done, a prompt waiting,
   idle, context at 70% and again at 85% of the way to auto-compact, exited,
-  handed over or taken back, your messages and choices, and the director paused
+  handed over or taken back, board messages shown to one, your messages and choices, and the director paused
   or resumed. Numbers survive
   a restart, and events are kept for a week.
 - **Only its own sessions.** It may write only to a session it started, or one
@@ -742,9 +747,9 @@ run and what they printed, what was decided, and messages. It is **off for
 every project** until you turn it on:
 
 ```sh
-claude-tracker board connect ~/code/my-app   # once: gives its sessions the tools and the hook (commit both files)
+claude-tracker board connect ~/code/my-app   # once: gives its sessions the tools and the hook, and allows that tool server there (commit both files)
 claude-tracker board on my-app               # on each machine; `off` stops it and keeps what is there
-claude-tracker board on my-app --allow "my-app/* > *, my-lib/lead > *"   # who may message its sessions
+claude-tracker board on my-app --may-message "my-app/* > *, my-lib/lead > *"   # who may message its sessions
 claude-tracker board my-app                  # its open tasks, and messages not read yet
 ```
 
@@ -753,6 +758,9 @@ claude-tracker board my-app                  # its open tasks, and messages not 
   connected to claim, hand off or end it; results, decisions and messages are
   kept wherever they are written and sync later. A session that ended still
   has its task until another claims it with `takeover`.
+- **A planner's task** (added with the director's key or yours, and a `ref`) is
+  given out by those keys alone: `claim` names the session it is for, and
+  replaces one that has it, even while that one runs. No session claims one.
 - **A message is information, never permission.** Every one is shown with who
   sent it and that note. It waits until its session is next at work, and one
   to a session that ended goes to the next of its name. A message on a task goes
@@ -772,12 +780,15 @@ your other machines. It plans nothing and starts nothing. A service that does
 | | |
 |---|---|
 | `GET /api/director/board?after=&limit=` | `{ machine, entries, next }`: every entry since a cursor, at most 500; ask next with `next` |
-| `POST /api/director/board/<tool>` | what a session's tools do: `tasks`, `task`, `add`, `claim`, `result`, `decide`, `say`, `handoff`, `finish`, `people`. Name the `project`. `claim` takes the `session` it is for |
-| `POST /api/director/board/inbox` | `{ waiting }`: messages for this machine's sessions no one has read |
-| `POST /api/director/board/settings` | `{ project, on, allow? }`, with your key only |
+| `POST /api/director/board/<tool>` | what a session's tools do: `tasks`, `task`, `add`, `claim`, `result`, `decide`, `say`, `handoff`, `finish`, `people`. Name the `project`. `claim` takes the `session` it is for; `say` answers the entry with `sent`, `queued` and `held`, as `/type` does: `queued` until it is shown |
+| `POST /api/director/board/inbox` | `{ unread: { sessions, tasks } }`: messages not yet shown, by session (`owner` says whose it is, `running` whether it still is), and those on a task no one has. Also in what `tasks` answers |
+| `GET /api/director/board/settings` | the projects that are on, and who may message whom in each |
+| `POST /api/director/board/settings` | `{ project, on, mayMessage? }`, with your key only |
 
 `ref` on a task or message is the service's own name for it: sent again, it
-gives back the one already there. Sessions use a third key,
+gives back the one already there. A message being shown to a session is a
+`board_read` event. `test/fixtures/board-api.json` holds an example of every
+request and answer, recorded from a real run. Sessions use a third key,
 `~/.claude/tracker/board.key`, which opens the board and nothing else. Every
 program you run can read these keys, so they keep honest sessions apart, not
 hostile ones.
