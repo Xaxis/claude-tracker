@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { DATA_DIR, HOME, ensureDataDir } from './paths.js';
 import { db, getMeta, setMeta } from './db.js';
 import { parseKeys } from './panes.js';
-import { checkChoices, COMMANDS, driverOf, providerIdOf, startable, toStart, whoIs } from './providers/index.js';
+import { checkChoices, checkReady, COMMANDS, driverOf, providerIdOf, startable, toStart, whoIs } from './providers/index.js';
 import { startTurns } from './turns.js';
 import { checkPriority } from './machine.js';
 import { ownerLines } from './prompts.js';
@@ -544,7 +544,7 @@ export function startDirector({ hands, log = () => {} }) {
       if (back) return { ...back, ref, again: true };
       q.oldStarts.run(Date.now() - START_KEEP_MS);
       q.forget.run(key);
-      const provider = providerFor(body).id;
+      const provider = (await providerFor(body)).id;
       const socket = all.find((s) => s.pane)?.socket ?? null;
       const prompt = typeof body.prompt === 'string' && body.prompt.trim() ? body.prompt : null;
       q.begin.run(key, Date.now(), provider, socket, String(body.cwd ?? ''), prompt);
@@ -631,9 +631,12 @@ export function startDirector({ hands, log = () => {} }) {
     }
   }
 
-  /** The provider a start names; unsaid, the only one there is. */
-  function providerFor(body) {
-    try { return toStart(body.provider ?? null); } catch (err) { throw new Refused(400, err.message); }
+  /** The provider a start names; unsaid, the only one signed in here. Refused, saying what to do, when it is not. */
+  async function providerFor(body) {
+    let provider;
+    try { provider = await toStart(body.provider ?? null); } catch (err) { throw new Refused(400, err.message); }
+    try { await checkReady(provider); } catch (err) { throw new Refused(409, err.message); }
+    return provider;
   }
 
   /** The effort a start asks for; refused, as its model is, when its provider hasn't it. */
@@ -652,7 +655,7 @@ export function startDirector({ hands, log = () => {} }) {
     const model = body.model == null ? null : str(body.model, 'model', 64);
     if (model && !/^[A-Za-z0-9._[\]-]+$/.test(model)) throw new Refused(400, 'model: a model name, such as opus or claude-opus-5-5');
     const prompt = body.prompt == null ? null : str(body.prompt, 'prompt', BODY_MAX);
-    const provider = providerFor(body);
+    const provider = await providerFor(body);
     const { env = null, profile = null } = accountFor(body.account ?? null, provider) ?? {};
     const effort = await effortFor(body, provider, model);
     let r;
@@ -697,7 +700,7 @@ export function startDirector({ hands, log = () => {} }) {
     const model = body.model == null ? null : str(body.model, 'model', 64);
     if (model && !/^[A-Za-z0-9._[\]-]+$/.test(model)) throw new Refused(400, 'model: a model name, such as opus or claude-opus-5-5');
     const prompt = body.prompt == null ? null : str(body.prompt, 'prompt', BODY_MAX);
-    const named = providerFor(body), provider = named.id;
+    const named = await providerFor(body), provider = named.id;
     const effort = await effortFor(body, named, model);
     let r;
     try { r = await hands.act({ op: 'launch', provider, dir: cwd, name, model, effort, prompt: prompt?.trim() ? prompt : null, skipPermissions: !!body.skipPermissions, ...(once ? { tag: once.tag, socket: once.socket } : {}) }); } catch (err) { throw new Refused(400, err.message); }

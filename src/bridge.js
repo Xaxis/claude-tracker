@@ -340,7 +340,8 @@ export function startBridge({ info = () => null, usage = () => '', here = 'this 
       n.busy && `${EMOJI.busy} ${n.busy} working`,
       n.idle && `${EMOJI.idle} ${n.idle} idle`,
     ].filter(Boolean);
-    const heading = DRIVEN.length === 1 ? `${DRIVEN[0].session.who} sessions` : 'Sessions';
+    const whose = new Set(rows.map((x) => whoIs(x.s.provider)));
+    const heading = whose.size === 1 ? `${[...whose][0]} sessions` : 'Sessions';
     const blocks = [{ type: 'section', text: { type: 'mrkdwn', text: `*${heading}*${counts.length ? `   ${counts.join('   ')}` : ' · none running'}` } }];
     const group = (title, list) => {
       if (!list.length) return;

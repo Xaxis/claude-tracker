@@ -10,6 +10,9 @@
           "id": "claude-code",
           "label": "Claude Code",
           "installed": true,
+          "signedIn": null,
+          "steps": [],
+          "readOnly": null,
           "models": [
             {
               "id": "fable",
@@ -44,9 +47,65 @@
           }
         },
         {
+          "id": "codex",
+          "label": "Codex",
+          "installed": true,
+          "signedIn": false,
+          "steps": [
+            {
+              "what": "sign in",
+              "run": "codex login",
+              "why": null
+            },
+            {
+              "what": "let its sandbox work: until then it can run no command",
+              "run": null,
+              "why": "bwrap: Operation not permitted"
+            }
+          ],
+          "readOnly": "nothing yet stops a Codex started here from running what must not be run, so it may read and not write",
+          "models": [
+            {
+              "id": "gpt-a",
+              "label": "GPT-A",
+              "efforts": [
+                "low",
+                "high",
+                "max"
+              ]
+            },
+            {
+              "id": "gpt-b",
+              "label": "GPT-B",
+              "efforts": [
+                "low",
+                "high"
+              ]
+            }
+          ],
+          "modelsComplete": true,
+          "efforts": [
+            "low",
+            "high"
+          ],
+          "can": {
+            "commands": [
+              "compact",
+              "clear",
+              "model"
+            ],
+            "permissionModes": false,
+            "accounts": false,
+            "skipPermissions": false
+          }
+        },
+        {
           "id": "pal",
           "label": "Pal",
           "installed": false,
+          "signedIn": null,
+          "steps": [],
+          "readOnly": null,
           "models": [
             {
               "id": "small",
@@ -71,7 +130,7 @@
         }
       ],
       "machine": {
-        "id": "dea4c1be08d6",
+        "id": "de220e652974",
         "name": "box",
         "here": true
       }
@@ -99,7 +158,7 @@
     },
     "status": 400,
     "response": {
-      "error": "provider: one of claude-code, pal"
+      "error": "provider: one of claude-code, codex, pal"
     }
   },
   "refused: an effort the provider lacks": {
@@ -159,6 +218,19 @@
       "error": "effort: Pal has no max - one of little, great"
     }
   },
+  "refused: a provider no one is signed in to": {
+    "key": "owner",
+    "method": "POST",
+    "path": "/api/director/sessions",
+    "body": {
+      "cwd": "/home/you/work/choices",
+      "provider": "codex"
+    },
+    "status": 409,
+    "response": {
+      "error": "Codex is not signed in on this machine: sign in with `codex login`"
+    }
+  },
   "start with a provider, model and effort": {
     "key": "owner",
     "method": "POST",
@@ -172,12 +244,12 @@
     },
     "status": 200,
     "response": {
-      "id": "cd2fc416-1c21-4071-975c-097b652bae5e",
+      "id": "d0251f1a-8232-4bd2-a75e-07b7136c5724",
       "tmux": "choice-claude",
       "cwd": "/home/you/work/choices",
       "pane": "%1",
       "machine": {
-        "id": "dea4c1be08d6",
+        "id": "de220e652974",
         "name": "box",
         "here": true
       }
@@ -197,7 +269,7 @@
     },
     "status": 200,
     "response": {
-      "id": "pal-913f1aee1b77",
+      "id": "pal-c9034792b2cd",
       "tmux": "choice-pal",
       "cwd": "/home/you/work/choices",
       "ref": "job-c"
@@ -206,10 +278,10 @@
   "a session": {
     "key": "owner",
     "method": "GET",
-    "path": "/api/director/sessions/pal-913f1aee1b77",
+    "path": "/api/director/sessions/pal-c9034792b2cd",
     "status": 200,
     "response": {
-      "id": "pal-913f1aee1b77",
+      "id": "pal-c9034792b2cd",
       "name": "choice-pal",
       "title": null,
       "tmux": "choice-pal",
@@ -220,14 +292,14 @@
       "context": null,
       "account": null,
       "startedAt": null,
-      "lastActivityAt": 1798575802098,
+      "lastActivityAt": 1798582991916,
       "owner": "director",
-      "thread": "https://test.slack.com/archives/C1/p1700000000000004",
+      "thread": "https://test.slack.com/archives/C1/p1700000000000003",
       "controllable": true,
       "socket": "/tmp/tmux/tmux.sock",
       "pane": "%2",
       "machine": {
-        "id": "dea4c1be08d6",
+        "id": "de220e652974",
         "name": "box",
         "here": true
       },
@@ -243,8 +315,8 @@
       "events": [
         {
           "seq": 2,
-          "at": 1798575802144,
-          "session": "pal-913f1aee1b77",
+          "at": 1798582992087,
+          "session": "pal-c9034792b2cd",
           "kind": "started",
           "detail": {
             "cwd": "/home/you/work/choices",

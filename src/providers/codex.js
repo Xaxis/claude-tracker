@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { codexSession } from './codex-session.js';
 import { readJson, isDir, ms, home, statFile, runs, claims } from './util.js';
 
 /**
@@ -154,7 +155,13 @@ function read(v, st, emit) {
 /** Codex's subcommands that are not a session of their own. */
 const NOT_A_SESSION = new Set(['login', 'logout', 'completion', 'app-server', 'mcp', 'mcp-server', 'doctor', 'apply', 'a',
   'sandbox', 'debug', 'features', 'cloud', 'queue', 'remote-control', 'migrate-rollouts', 'generate-ts', 'help',
-  'responses-api-proxy', 'stdio-to-uds', '--version', '-V', '--help', '-h']);
+  'responses-api-proxy', 'stdio-to-uds', 'plugin', 'update', 'archive', 'unarchive', 'delete', 'migrate-nfs-db', 'exec-server', '--version', '-V', '--help', '-h']);
+
+function isProcess(p) {
+  if (p.comm === 'codex') return !NOT_A_SESSION.has(p.argv[1]);
+  // An npm install on an older Node runs the binary under its wrapper.
+  return runs(p, /(?:@openai\/codex\/bin\/|(?:^|\/))codex\.js$/) && !NOT_A_SESSION.has(p.argv[2]);
+}
 
 export default {
   id: 'codex', label: 'Codex', vendor: 'OpenAI', format: 'jsonl', reportsLimits: true,
@@ -219,11 +226,7 @@ export default {
     return { id, email: c.email ?? c['https://api.openai.com/profile']?.email ?? null, plan: planName(auth.chatgpt_plan_type) };
   },
 
-  isProcess(p) {
-    if (p.comm === 'codex') return !NOT_A_SESSION.has(p.argv[1]);
-    // An npm install on an older Node runs the binary under its wrapper.
-    return runs(p, /(?:@openai\/codex\/bin\/|(?:^|\/))codex\.js$/) && !NOT_A_SESSION.has(p.argv[2]);
-  },
+  isProcess,
 
   /**
    * The rollout a running Codex writes: the one it holds open, else the one
@@ -268,4 +271,5 @@ export default {
   },
 
   status: (st) => (st?.open ? 'busy' : 'idle'),
+  session: codexSession(isProcess),
 };

@@ -587,7 +587,12 @@ from there.
     whether its program is `installed`, its `models` (`id` and `label`), its
     `efforts`, and what it `can` do. Claude Code's come from `claude --help`,
     read again when it updates. That names only a few of its models, so
-    `modelsComplete` is false and any model name may be given.
+    `modelsComplete` is false and any model name may be given. A model has
+    `efforts` of its own where they differ by model. `signedIn` is false until
+    someone signs in to it on this machine (null: it does not say), and `steps`
+    is what is left to do, `{ what, run, why }`, `run` the command for it: until
+    it is signed in a start is refused with them. `readOnly`, when not null, says
+    why one started here may only read: don't offer it work that writes.
   - `POST /sessions` `{ cwd, prompt?, provider?, model?, effort?, name?, account? }`
     starts one in a new tmux session, as `new` does in Slack. A model or effort
     left out is not mentioned to it, so its own default holds; an effort it
@@ -972,23 +977,39 @@ Claude's alone.
 
 Following a session, typing into it, its screen, prompts, turns, Slack thread and
 the director all go through one interface, a provider's `session`, written down
-in `src/providers/index.js`. Claude Code has one (`src/providers/claude.js`). The
-agents above have none yet: they are counted and listed, not driven.
+in `src/providers/index.js`. Claude Code has one (`src/providers/claude.js`), and
+so has Codex (`src/providers/codex-session.js`). The other agents above have none
+yet: they are counted and listed, not driven.
+
+**Codex** (0.180 or later) has to be installed (`npm install -g @openai/codex`)
+and signed in (`codex login`) on the machine it runs on; a start says so until it
+is. One started from here only reads: it runs in Codex's own read-only sandbox
+and cannot ask to leave it. A start is refused where a rule saved in its
+`rules/` lets a command out ("don't ask again" saves one), and an MCP server you
+gave it still runs outside the sandbox. `skipPermissions` is refused too, as nothing yet
+stops it from running what the guards on your other agents would stop. One you
+start yourself keeps your settings, and is followed and driven the same, its
+approvals and all, if you start it with `codex --no-daemon`: with its shared
+background server, that server holds the session and not the pane. On Linux its
+sandbox needs `bwrap` allowed to make namespaces ([Codex's page on
+it](https://developers.openai.com/codex/concepts/sandboxing)); without that
+it runs no command at all, and `GET /providers` says so.
 
 An agent that runs in a terminal joins by getting a `session`: which of its
 sessions are running and in which tmux pane, how its transcript reads, what its
 questions and input box look like, the keys that stop it, its command line, and
 what to type for the commands it has. What it hasn't is not offered in Slack and
-is refused by the API. With more than one agent to start, a start says which:
+is refused by the API. With more than one agent signed in, a start says which:
 `provider` in `POST /sessions`, or `new <provider> <folder>` in Slack. None is
 taken for granted. `fakes/pal-provider.js` is a small whole one, for a made-up
-agent, and `test/session-provider.test.js` drives it beside Claude Code. What a
+agent, and `test/session-provider.test.js` drives it beside Claude Code;
+`test/codex-e2e.test.js` drives the real Codex, where it is installed, with a
+stand-in for its model. What a
 dashboard needs to offer the choice is in `test/fixtures/providers-api.json`,
 as `UPDATE_FIXTURES=1` records it.
 
 None of it is mixed into Claude's numbers: an agent's call never counts toward
-a Claude account's windows, ceiling, failover or totals. Driving sessions from
-Slack and from a local service is still Claude Code's alone.
+a Claude account's windows, ceiling, failover or totals.
 
 ### The shared GPU and CPU pool
 

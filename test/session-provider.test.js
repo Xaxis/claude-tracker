@@ -78,6 +78,7 @@ const text = (m) => JSON.stringify(m?.blocks ?? []) + (m?.text ?? '');
 const inThread = (ts) => slack.posts().filter((p) => p.thread_ts === ts).map(text).join('\n');
 const buttons = (m) => m.blocks.filter((b) => b.type === 'actions').flatMap((b) => b.elements);
 const t = {};
+const CODEX_MODEL = (slug, ...efforts) => ({ slug, display_name: slug.toUpperCase(), visibility: 'list', supported_reasoning_levels: efforts.map((effort) => ({ effort })) });
 // As Claude Code 2.1.358 prints it.
 const HELP = `Usage: claude [options] [command] [prompt]
 
@@ -105,6 +106,8 @@ test.before(async () => {
   // The program a start would find, asked only what it takes.
   fs.mkdirSync(path.join(root, 'path'));
   fs.writeFileSync(path.join(root, 'path', 'claude'), `#!/bin/sh\n[ "$*" = --help ] || exit 9\ncat <<'EOF'\n${HELP}EOF\n`, { mode: 0o755 });
+  // Codex as it is with no one signed in; test/codex-e2e.test.js has the real one.
+  fs.writeFileSync(path.join(root, 'path', 'codex'), `#!/bin/sh\ncase "$*" in\n  "debug models") echo '${JSON.stringify({ models: [CODEX_MODEL('gpt-a', 'low', 'high', 'max'), CODEX_MODEL('gpt-b', 'low', 'high')] })}' ;;\n  "sandbox -- true") echo 'bwrap: Operation not permitted' >&2; exit 1 ;;\n  *) exit 1 ;;\nesac\n`, { mode: 0o755 });
   slack = await fakeSlack();
   fs.writeFileSync(path.join(data, 'slack.json'), JSON.stringify({ botToken: 'xoxb-test', appToken: 'xapp-test', team: 'T1', url: 'https://test.slack.com/', owner: 'U1', channel: 'C1' }), { mode: 0o600 });
   // One of the owner's, there first, on the tmux server the starts then share.
@@ -136,7 +139,7 @@ test('with more than one to start, a start says which: none is taken for granted
     const unsaid = await call(who, 'POST', '/sessions', { cwd: work('pal') });
     assert.deepEqual([unsaid.status, unsaid.body.error], [400, 'provider: say which - claude-code, pal']);
     const unknown = await call(who, 'POST', '/sessions', { cwd: work('pal'), provider: 'nobody' });
-    assert.deepEqual([unknown.status, unknown.body.error], [400, 'provider: one of claude-code, pal']);
+    assert.deepEqual([unknown.status, unknown.body.error], [400, 'provider: one of claude-code, codex, pal']);
   }
   const never = await call('owner', 'POST', '/sessions', { cwd: work('pal'), provider: 'pal', skipPermissions: true });
   assert.deepEqual([never.status, never.body.error], [400, 'Pal always asks']);
@@ -145,11 +148,16 @@ test('with more than one to start, a start says which: none is taken for granted
 test('what each provider takes is its own to say, and a start is held to it', { skip, timeout: 90_000 }, async () => {
   const { providers } = await rec('providers', 'owner', 'GET', '/providers');
   assert.deepEqual(providers, [
-    { id: 'claude-code', label: 'Claude Code', installed: true,
+    { id: 'claude-code', label: 'Claude Code', installed: true, signedIn: null, steps: [], readOnly: null,
       models: [{ id: 'fable', label: 'Fable' }, { id: 'opus', label: 'Opus' }, { id: 'sonnet', label: 'Sonnet' }], modelsComplete: false,
       efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
       can: { commands: ['compact', 'clear', 'model'], permissionModes: true, accounts: true, skipPermissions: true } },
-    { id: 'pal', label: 'Pal', installed: false, models: [{ id: 'small', label: 'Pal Small' }, { id: 'large', label: 'Pal Large' }], modelsComplete: true,
+    { id: 'codex', label: 'Codex', installed: true, signedIn: false,
+      steps: [{ what: 'sign in', run: 'codex login', why: null }, { what: 'let its sandbox work: until then it can run no command', run: null, why: 'bwrap: Operation not permitted' }],
+      readOnly: providers.find((p) => p.id === 'codex').readOnly,
+      models: [{ id: 'gpt-a', label: 'GPT-A', efforts: ['low', 'high', 'max'] }, { id: 'gpt-b', label: 'GPT-B', efforts: ['low', 'high'] }], modelsComplete: true, efforts: ['low', 'high'],
+      can: { commands: ['compact', 'clear', 'model'], permissionModes: false, accounts: false, skipPermissions: false } },
+    { id: 'pal', label: 'Pal', installed: false, signedIn: null, steps: [], readOnly: null, models: [{ id: 'small', label: 'Pal Small' }, { id: 'large', label: 'Pal Large' }], modelsComplete: true,
       efforts: ['little', 'great'], can: { commands: [], permissionModes: false, accounts: false, skipPermissions: false } },
   ]);
   assert.deepEqual((await ok('director', 'GET', '/providers')).providers, providers);
@@ -157,11 +165,12 @@ test('what each provider takes is its own to say, and a start is held to it', { 
   const cwd = work('choices');
   const no = async (name, body, error, who = 'owner') => assert.equal((await rec(`refused: ${name}`, who, 'POST', '/sessions', { cwd, ...body }, 400)).error, error);
   await no('no provider named, with more than one', {}, 'provider: say which - claude-code, pal');
-  await no('a provider there is not', { provider: 'nobody' }, 'provider: one of claude-code, pal');
+  await no('a provider there is not', { provider: 'nobody' }, 'provider: one of claude-code, codex, pal');
   await no('an effort the provider lacks', { provider: 'claude-code', effort: 'great' }, 'effort: Claude has no great - one of low, medium, high, xhigh, max');
   await no('a model the provider lacks, where it says them all', { provider: 'pal', model: 'opus' }, 'model: Pal has no opus - one of small, large');
   await no('not a model name', { provider: 'claude-code', model: 'opus; ls' }, 'model: a model name, such as opus or claude-opus-5-5');
   await no('an effort the provider lacks, to the director', { provider: 'pal', effort: 'max', ref: 'job-0' }, 'effort: Pal has no max - one of little, great', 'director');
+  assert.equal((await rec('refused: a provider no one is signed in to', 'owner', 'POST', '/sessions', { cwd, provider: 'codex' }, 409)).error, 'Codex is not signed in on this machine: sign in with `codex login`');
   assert.ok(!tmux('list-sessions', '-F', '#{session_name}').stdout.includes('choices'), 'nothing opened for any of them');
 
   // Each told its own way; a model Claude Code's list lacks goes through.

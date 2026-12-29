@@ -80,14 +80,25 @@ export const providerLabel = (id) => providerOf(id)?.label ?? id;
  *   dialog(screen)          the dialog itself: { title, body: [{ text, code }] }, or null
  *   inputBox(raw)           { text } typed in its input box, from a screen with its colours; null
  *                           when none shows
+ *   pasted                  optional: true when it wants a message of one line pasted too, not typed
  *   clearKeys               the keys, as tmux names them, that empty that box a line at a time
  *   interruptKeys           the keys, as a person writes them, that stop a turn or leave a dialog
+ *   titled(title)           optional: { status, waitingFor } when its terminal's title says more than
+ *                           `running` can, else null: looked at while it is not idle, and before typing
+ *   ready()                 optional: a promise of whether one can be started on this machine:
+ *                             { signedIn, steps: [{ what, run, why }] }
+ *                           `steps` what the owner has still to do, `run` the command for it. Not
+ *                           signed in, a start is refused with them, and one that names no provider
+ *                           is not asked whether it meant this one
+ *   readOnly                optional: why one started here may only read; what it is not to be offered for
  *   choices()               a promise of what a start may be given:
- *                             { models: [{ id, label }], modelsComplete, efforts }
+ *                             { models: [{ id, label, efforts? }], modelsComplete, efforts }
+ *                           a model's own `efforts` where they differ by model;
  *                           `modelsComplete` false when it takes models its list lacks; `efforts` []
  *                           when it takes none, null when it could not be asked. As the program
  *                           itself says, where it can, so the answer does not go stale
- *   start({ model, effort, skipPermissions }) the command line that starts one; throws for what it can't be told
+ *   start({ model, effort, skipPermissions, dir }) the command line that starts one, to be run in
+ *                           `dir`; throws for what it can't be told
  *   command(name, arg)      what to type for 'exit', 'compact', 'clear', 'model', 'context' or 'resume';
  *                           null for one it has not: ask, then offer it
  *   mode                    optional: { keys, read(screen) } to change its permission mode and
@@ -107,12 +118,22 @@ export const driverOf = (id) => DRIVEN.find((p) => p.id === providerIdOf(id))?.s
 /** What a sentence calls a provider, driven from here or not. */
 export const whoIs = (id) => driverOf(id)?.who ?? providerLabel(id);
 
-/** The provider a start names, or the only one there is. */
-export function toStart(id = null) {
-  const names = DRIVEN.map((p) => p.id).join(', ');
-  if (id == null && DRIVEN.length === 1) return DRIVEN[0];
-  if (id == null) throw new Error(`provider: say which - ${names}`);
-  return DRIVEN.find((p) => p.id === id) ?? (() => { throw new Error(`provider: one of ${names}`); })();
+const readiness = async ({ session }) => (await session.ready?.()) ?? { signedIn: null, steps: [] };
+
+/** The provider a start names, or the only one that is signed in here. */
+export async function toStart(id = null) {
+  if (id != null) return DRIVEN.find((p) => p.id === id) ?? (() => { throw new Error(`provider: one of ${DRIVEN.map((p) => p.id).join(', ')}`); })();
+  const could = [];
+  for (const p of DRIVEN) if ((await readiness(p)).signedIn !== false) could.push(p);
+  if (could.length === 1) return could[0];
+  throw new Error(`provider: say which - ${(could.length ? could : DRIVEN).map((p) => p.id).join(', ')}`);
+}
+
+/** Throws, saying what to do, unless a provider's program is here and signed in. */
+export async function checkReady(provider) {
+  const { signedIn, steps } = await readiness(provider);
+  if (signedIn !== false) return;
+  throw new Error(`${provider.session.who} is not signed in on this machine: ${steps.filter((s) => s.run).map((s) => `${s.what} with \`${s.run}\``).join(', then ')}`);
 }
 
 /** Throws unless a provider takes this model and effort: naming the ones it has, where it has said them all. */
@@ -120,9 +141,10 @@ export async function checkChoices({ session }, { model = null, effort = null })
   if (model == null && effort == null) return;
   const { models, modelsComplete, efforts } = await session.choices();
   if (model != null && modelsComplete && !models.some((m) => m.id === model)) throw new Error(`model: ${session.who} has no ${model} - one of ${models.map((m) => m.id).join(', ')}`);
-  if (effort == null || efforts?.includes(effort)) return;
-  if (!efforts) throw new Error(`effort: could not ask ${session.who} which it takes`);
-  throw new Error(efforts.length ? `effort: ${session.who} has no ${effort} - one of ${efforts.join(', ')}` : `effort: ${session.who} takes none`);
+  const takes = models.find((m) => m.id === model)?.efforts ?? efforts;
+  if (effort == null || takes?.includes(effort)) return;
+  if (!takes) throw new Error(`effort: could not ask ${session.who} which it takes`);
+  throw new Error(takes.length ? `effort: ${session.who} has no ${effort} - one of ${takes.join(', ')}` : `effort: ${session.who} takes none`);
 }
 
 /** The commands the director's API can have typed into a session. */
@@ -130,7 +152,7 @@ export const COMMANDS = ['compact', 'clear', 'model'];
 
 /** Every provider that can be driven, and what each can do, as its `session` says. */
 export const startable = () => Promise.all(DRIVEN.map(async ({ id, label, session }) => ({
-  id, label, installed: !!programFile(session.program), ...(await session.choices()),
+  id, label, installed: !!programFile(session.program), ...(await readiness({ session })), readOnly: session.readOnly ?? null, ...(await session.choices()),
   can: {
     commands: COMMANDS.filter((c) => session.command(c)),
     permissionModes: !!session.mode, accounts: !!session.account, skipPermissions: takes(session, { skipPermissions: true }),

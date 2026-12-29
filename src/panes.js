@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { db } from './db.js';
 import { DATA_DIR, ensureDataDir, HOME } from './paths.js';
-import { DRIVEN, driverOf, toStart } from './providers/index.js';
+import { checkReady, DRIVEN, driverOf, toStart } from './providers/index.js';
 import { stripAnsi } from './providers/util.js';
 
 /**
@@ -177,7 +177,7 @@ async function panesOf(socket) {
   let text;
   try {
     text = await tmux(socket, ['list-panes', '-a', '-F',
-      '#{pane_id}\t#{pane_tty}\t#{session_name}\t#{window_index}\t#{pane_index}\t#{pane_current_command}\t#{session_attached}']);
+      '#{pane_id}\t#{pane_tty}\t#{session_name}\t#{window_index}\t#{pane_index}\t#{pane_current_command}\t#{session_attached}\t#{pane_title}']);
   } catch (err) {
     // No server there, so no panes. Anything else - timed out, failed on a loaded box - has not said there are none:
     // taken as none, every session lost its pane at once.
@@ -185,8 +185,8 @@ async function panesOf(socket) {
     throw err;
   }
   for (const line of text.split('\n')) {
-    const [id, tty, session, win, pane, command, attached] = line.split('\t');
-    if (id) out.set(id, { id, tty: tty.replace(/^\/dev\//, ''), session, target: `${session}:${win}.${pane}`, command, attached: Number(attached) || 0 });
+    const [id, tty, session, win, pane, command, attached, ...title] = line.split('\t');
+    if (id) out.set(id, { id, tty: tty.replace(/^\/dev\//, ''), session, target: `${session}:${win}.${pane}`, command, attached: Number(attached) || 0, title: title.join('\t') });
   }
   return out;
 }
@@ -350,6 +350,7 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
         else {
           where = {
             ...where, socket, pane, tmux: tp.session, target: tp.target,
+            says: e.agent.titled?.(tp.title) ?? null,
             controllable: p.pgid === p.tpgid, why: p.pgid === p.tpgid ? null : 'something else has its pane',
           };
         }
@@ -361,11 +362,14 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
 
   function session(e, where) {
     const r = reads.get(e.s.sessionId);
+    const prev = live.get(e.s.pid);
+    // What its title says holds from when it first did.
+    const told = where.says ? { ...where.says, statusAt: prev?.status === where.says.status ? prev.statusAt : Date.now() } : e.s;
     return {
       provider: e.provider, sessionId: e.s.sessionId, pid: e.s.pid, cwd: r?.state.cwd ?? e.s.cwd, home: e.s.cwd, name: e.s.name,
       title: r?.state.title ?? null, profile: e.s.profile,
-      status: e.s.status, waitingFor: e.s.waitingFor,
-      statusAt: e.s.statusAt, startedAt: e.s.startedAt, version: e.s.version,
+      status: told.status, waitingFor: told.waitingFor,
+      statusAt: told.statusAt, startedAt: e.s.startedAt, version: e.s.version,
       tmux: where.tmux ?? null, target: where.target ?? null, pane: where.pane ?? null, socket: where.socket ?? null,
       controllable: where.controllable, why: where.why,
       turnTools: r?.state.turnTools ?? 0, lastTool: r?.state.lastTool ?? null, said: r?.state.said ?? null,
@@ -482,7 +486,9 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
     try {
       const entries = registered([...made.keys()].some((p) => ![...live.values()].some((x) => x.pane === p) && Date.now() - made.get(p).at < 2 * 60_000));
       const pids = [...entries.keys()].sort().join(',');
-      if (pids !== placing || Date.now() - placedAt > PLACE_MS) {
+      // One whose title tells when it stops to ask is looked at as often as the rest say so themselves.
+      const titles = [...entries.values()].some((e) => e.agent.titled && (e.s.status !== 'idle' || live.get(e.s.pid)?.status === 'waiting'));
+      if (titles || pids !== placing || Date.now() - placedAt > PLACE_MS) {
         places = await place([...entries.values()]);
         placing = pids; placedAt = Date.now();
       }
@@ -588,7 +594,7 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
     if (s.status === 'waiting') return { waiting: s.waitingFor ?? 'input', sent: false };
     const cleared = await clearInput(s);
     s = await check(s.sessionId);
-    if (text.includes('\n')) {
+    if (text.includes('\n') || agentOf(s).pasted) {
       const buf = `ct-${process.pid}-${Date.now()}`;
       await tmux(s.socket, ['load-buffer', '-b', buf, '-'], { input: text });
       // Bracketed, so the lines stay one message; and with newlines left as
@@ -624,16 +630,18 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
    * whatever the shell sets up for its command applies. A prompt is typed once it is ready.
    */
   async function launch({ dir, provider = null, prompt, name: wanted = null, model = null, effort = null, skipPermissions = false, env = null, tag = null, socket: on }) {
-    const { id, session: agent } = toStart(provider);
+    const starting = await toStart(provider);
+    const { id, session: agent } = starting;
+    await checkReady(starting);
     // Typed into a shell: a model is a bare name, nothing else.
     if (model != null && !/^[A-Za-z0-9._[\]-]{1,64}$/.test(model)) throw new Error(`${model} is not a model name`);
     if (effort != null && !/^[A-Za-z0-9_-]{1,32}$/.test(effort)) throw new Error(`${effort} is not an effort level`);
-    let typed = agent.start({ model, effort, skipPermissions });
-    if (env && Object.keys(env).length) typed = withEnv(env, typed);
     const full = resolveDir(dir, [...live.values()].map((s) => s.cwd));
     let st;
     try { st = fs.statSync(full); } catch { throw new Error(`${dir} does not exist`); }
     if (!st.isDirectory()) throw new Error(`${dir} is not a directory`);
+    let typed = agent.start({ model, effort, skipPermissions, dir: full });
+    if (env && Object.keys(env).length) typed = withEnv(env, typed);
     // On the tmux server the sessions here already use.
     const socket = on !== undefined ? on : [...live.values()].find((s) => s.pane)?.socket ?? null;
     let names = new Set();
