@@ -394,7 +394,7 @@ function transcriptWritten(profile, sessionId) {
  * under the original. A process belongs to the profile whose entry it updated
  * last - or, if that cannot tell them apart, whose transcript it is writing.
  */
-function runningEntries() {
+export function runningEntries() {
   const byPid = new Map();
   for (const profile of discoverProfiles()) {
     let names = [];

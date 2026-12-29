@@ -174,6 +174,14 @@ export const TABLES = {
       resets_at: 'I', status: 'T', config_dir: 'T',
     },
   },
+  // The board: an entry is never changed, so whoever has one has it whole.
+  board_entries: {
+    own: 'id',
+    cols: {
+      id: 'T!', at: 'I!', seq: 'I', project: 'T!', task: 'T', kind: 'T!', by_kind: 'T!', session: 'T', name: 'T',
+      machine: 'T!', to_session: 'T', to_name: 'T', ref: 'T', doc: 'T!',
+    },
+  },
 };
 
 const stmts = new Map();
@@ -359,6 +367,12 @@ const IMPORT = {
         account = ${p('account')}, config_dir = COALESCE(agent_sessions.config_dir, excluded.config_dir)`).run(
       r.session_id, r.provider, r.first_ts, r.last_ts, r.cwd, r.project, r.model, r.version, r.title, r.config_dir, r.account)
       .changes ? null : undefined;
+  },
+
+  board_entries(r) {
+    return stmt(`INSERT INTO board_entries (id, at, seq, project, task, kind, by_kind, session, name, machine, to_session, to_name, ref, doc)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`).run(r.id, r.at, r.seq, r.project, r.task, r.kind, r.by_kind,
+      r.session, r.name, r.machine, r.to_session, r.to_name, r.ref, r.doc).changes ? null : undefined;
   },
 
   agent_accounts(r) {

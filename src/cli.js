@@ -1252,6 +1252,7 @@ ${c.bold}claude-tracker${c.reset} — local usage and rate-limit tracking for Cl
         ${c.dim}switch [--to <email>]${c.reset}     switch now
         ${c.dim}prefer <email>|auto${c.reset}       which account it switches to
   ${c.bold}pool${c.reset} [list]|add <email>        spare sign-ins on this machine, to switch to
+  ${c.bold}board${c.reset} [<project>]|on|off|connect  tasks, results and messages its sessions share; off until turned on
   ${c.bold}slack${c.reset} setup                   drive every session from Slack: a thread each
   ${c.bold}slack${c.reset} [status]|pair|on|off|remove|manifest
 

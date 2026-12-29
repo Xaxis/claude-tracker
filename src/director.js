@@ -8,6 +8,7 @@ import { startTurns } from './turns.js';
 import { checkPriority } from './machine.js';
 import { ownerLines } from './prompts.js';
 import { outcomesSince } from './outcomes.js';
+import { board, boardFor, entriesSince, sessionActor } from './board.js';
 
 /**
  * The director's hands: a local API through which a service on this machine
@@ -129,6 +130,9 @@ function keyIn(file) {
 
 /** The director's key. */
 export const directorKey = () => keyIn(KEY_FILE);
+/** The sessions' key: it opens the board and nothing else (board.js). */
+export const BOARD_KEY_FILE = path.join(DATA_DIR, 'board.key');
+const boardKey = () => keyIn(BOARD_KEY_FILE);
 /** The owner's key, for Overlook: never the director's, and never handed to it. */
 export const ownerKey = () => keyIn(OWNER_KEY_FILE);
 
@@ -879,6 +883,7 @@ export function startDirector({ hands, log = () => {} }) {
       case 'keys': drivable(await find(id, on)); return ownerKeys(id, keysOf(op));
       case 'stop': drivable(await find(id, on)); return stopAs(id, 'owner');
       case 'prompts': return ownerLines(promptsAsk(op));
+      case 'board': return boardFor(op);
       // Its own sessions looked at first: a start goes on the tmux server they use.
       case 'launch': await list(); return { ...(await ownerLaunch(op.body ?? {})), machine: here() };
       case 'launch-state': { const l = launchOf(String(op.pane)); return { ...(await settled(l, await early(l))), machine: here() }; }
@@ -950,7 +955,7 @@ export function startDirector({ hands, log = () => {} }) {
   }
 
   /** Only from this machine, never from a browser, and only with a key: which one says who is acting. */
-  function allowed(req) {
+  function allowed(req, url) {
     const ip = req.socket.remoteAddress ?? '';
     if (!/^(?:127\.|::1$|::ffff:127\.)/.test(ip)) throw new Refused(403, 'loopback only');
     if (req.headers.origin !== undefined) throw new Refused(403, 'not from a web page');
@@ -959,11 +964,12 @@ export function startDirector({ hands, log = () => {} }) {
     const is = (k) => { const key = Buffer.from(k); return given.length === key.length && crypto.timingSafeEqual(given, key); };
     if (is(directorKey())) { wantedAt = Date.now(); return 'director'; }
     if (is(ownerKey())) { wantedAt = Date.now(); return 'owner'; }
+    if (url.pathname.startsWith('/api/director/board/') && is(boardKey())) return 'session';
     throw new Refused(401, 'a key is needed: Authorization: Bearer <~/.claude/tracker/director.key>');
   }
 
   async function route(req, res, url) {
-    const as = allowed(req);
+    const as = allowed(req, url);
     const owner = as === 'owner';
     const parts = url.pathname.replace(/^\/api\/director\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
     const [a, id, op] = parts;
@@ -991,6 +997,18 @@ export function startDirector({ hands, log = () => {} }) {
       }
       if (p && !p.online) throw new Refused(409, `${p.name} is not connected`);
       try { return await hands.box(p?.id ?? null, job, 'you, in Overlook'); } catch (err) { throw new Refused(err.status ?? 409, err.message); }
+    }
+    if (a === 'board' && !op) {
+      if (get && !id) return entriesSince(url.searchParams.get('after'), whole(url.searchParams.get('limit'), 1, 500, 200));
+      if (postReq && id) {
+        const b = await body(req);
+        if (id === 'settings' && owner) boardKey();   // there for its sessions from when one is on
+        const who = as === 'session' ? sessionActor(String(req.headers['x-session'] ?? '')) : { kind: as };
+        return board(id, who, b, (m, ask) => {
+          const p = hands.peers().find((x) => x.id === m);
+          return p ? peerCall(p, ask) : Promise.reject(new Refused(409, 'the machine that task was made on is not connected'));
+        });
+      }
     }
     if (a === 'outcomes' && !id && get) {
       if (!owner) throw new Refused(403, 'only the owner\'s key reads the outcome log');
@@ -1125,8 +1143,9 @@ export function startDirector({ hands, log = () => {} }) {
     /** Answer a request under /api/director/. */
     handle(req, res, url, sendJson) {
       route(req, res, url).then((r) => sendJson(res, r), (err) => {
-        if (!(err instanceof Refused)) log(`director ${url.pathname}: ${err.message}`);
-        if (!res.headersSent) sendJson(res, { error: err.message }, err instanceof Refused ? err.status : 409);
+        const said = Number.isInteger(err.status);
+        if (!said) log(`director ${url.pathname}: ${err.message}`);
+        if (!res.headersSent) sendJson(res, { error: err.message }, said ? err.status : 409);
       });
     },
     attach(b) { bridge = b; },

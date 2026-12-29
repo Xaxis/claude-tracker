@@ -8,5 +8,9 @@ process.emit = function (name, data, ...rest) {
 };
 
 await import('../src/names.js');   // first: it reads the settings given under the new name
-const { runCli } = await import('../src/cli.js');
-await runCli(process.argv.slice(2));
+// The board's hook runs beside every tool a session uses, so it loads none of the rest.
+if (process.argv[2] === 'board') await (await import('../src/board-client.js')).runBoard(process.argv.slice(3));
+else {
+  const { runCli } = await import('../src/cli.js');
+  await runCli(process.argv.slice(2));
+}

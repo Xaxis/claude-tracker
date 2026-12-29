@@ -20,6 +20,7 @@ import { accountsCsv, exportFileName } from './export.js';
 import { startPanes } from './panes.js';
 import { startBridge, bridgeStatus, readConfig as slackConfig } from './bridge.js';
 import { startDirector, directorKey, ownerKey } from './director.js';
+import { boardInTurn } from './board.js';
 import { machine, remoteMachines } from './replica.js';
 import { useLinks, onPanel, panelOf, ask, onBoxControl } from './fleet.js';
 import { checkLending, setLending } from './lending.js';
@@ -260,6 +261,7 @@ export async function serve({ port = 4785, open = false, refresh, fastRefresh, a
   // through this queue, one at a time.
   let chain = Promise.resolve();
   const serial = (fn) => (chain = chain.then(fn, fn));
+  boardInTurn(serial);
 
   // Pin which code this is now, before anything can be pulled over it.
   build();

@@ -511,6 +511,34 @@ CREATE TABLE IF NOT EXISTS director_posts (
   choices  TEXT,                     -- JSON [{ key, label }] while open; null once answered
   at       INTEGER NOT NULL
 );
+
+-- The board (board.js): entries sessions write for each other, each written
+-- once. seq orders those that change a task, given by the machine it was made on.
+CREATE TABLE IF NOT EXISTS board_entries (
+  n          INTEGER PRIMARY KEY AUTOINCREMENT,
+  id         TEXT NOT NULL UNIQUE,         -- <machine that wrote it>:<random>
+  at         INTEGER NOT NULL,
+  seq        INTEGER,
+  project    TEXT NOT NULL,
+  task       TEXT,
+  kind       TEXT NOT NULL,
+  by_kind    TEXT NOT NULL,                -- session, director or owner
+  session    TEXT,
+  name       TEXT,
+  machine    TEXT NOT NULL,                -- the writer's
+  to_session TEXT,
+  to_name    TEXT,
+  ref        TEXT,                         -- what a planner's own store calls it
+  doc        TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS board_entries_task ON board_entries(task, seq);
+CREATE INDEX IF NOT EXISTS board_entries_project ON board_entries(project, kind);
+CREATE TABLE IF NOT EXISTS board_reads (
+  entry   TEXT NOT NULL,
+  session TEXT NOT NULL,
+  at      INTEGER NOT NULL,
+  PRIMARY KEY (entry, session)
+);
 `;
 
 /**

@@ -734,6 +734,53 @@ director's service. Never give it to the director itself. A request with it:
   refused (403);
 - can't read the director's events or post in its thread.
 
+### The board: sessions sharing work
+
+A project's sessions can keep one board: tasks and who has each, the commands
+run and what they printed, what was decided, and messages. It is **off for
+every project** until you turn it on:
+
+```sh
+claude-tracker board connect ~/code/my-app   # once: gives its sessions the tools and the hook (commit both files)
+claude-tracker board on my-app               # on each machine; `off` stops it and keeps what is there
+claude-tracker board on my-app --allow "my-app/* > *, my-lib/lead > *"   # who may message its sessions
+claude-tracker board my-app                  # its open tasks, and messages not read yet
+```
+
+- **A task has one holder.** `claim` is settled on the machine the task was made
+  on, so of any number that claim it at once, one has it. That machine has to be
+  connected to claim, hand off or end it; results, decisions and messages are
+  kept wherever they are written and sync later. A session that ended still
+  has its task until another claims it with `takeover`.
+- **A message is information, never permission.** Every one is shown with who
+  sent it and that note. It waits until its session is next at work, and one
+  to a session that ended goes to the next of its name. A message on a task goes
+  to whoever has it. By default only a project's own sessions may message each
+  other. Nothing wakes an idle session: `board my-app` lists what is unread.
+- **A handoff** carries the request, the commit, the commands with what they
+  printed, what was ruled out, and open questions. When the attempt failed, its
+  diagnosis is marked unverified.
+- `claude-tracker board run <task> -- npm test` runs a command and records its
+  own output (`ran: true`); a result an agent reports is its word (`ran: false`).
+  What looks like a key is taken out before anything is kept.
+
+It is kept in the tracker's database, each entry written once and synced to
+your other machines. It plans nothing and starts nothing. A service that does
+(Overlook's director) uses the same board, with its key or yours:
+
+| | |
+|---|---|
+| `GET /api/director/board?after=&limit=` | `{ machine, entries, next }`: every entry since a cursor, at most 500; ask next with `next` |
+| `POST /api/director/board/<tool>` | what a session's tools do: `tasks`, `task`, `add`, `claim`, `result`, `decide`, `say`, `handoff`, `finish`, `people`. Name the `project`. `claim` takes the `session` it is for |
+| `POST /api/director/board/inbox` | `{ waiting }`: messages for this machine's sessions no one has read |
+| `POST /api/director/board/settings` | `{ project, on, allow? }`, with your key only |
+
+`ref` on a task or message is the service's own name for it: sent again, it
+gives back the one already there. Sessions use a third key,
+`~/.claude/tracker/board.key`, which opens the board and nothing else. Every
+program you run can read these keys, so they keep honest sessions apart, not
+hostile ones.
+
 ### The outcome log
 
 For each thing asked of a coding agent on this machine: who worked on it, with
@@ -1240,6 +1287,8 @@ depend on your own usage history.
 | `src/slack.js` | Slack's Web API and Socket Mode, and Markdown as Slack shows it |
 | `src/bridge.js` | a thread per session in Slack, and replies typed back in |
 | `src/director.js` | the local API a service drives sessions through, the events it hears, and your key's reach to synced machines |
+| `src/board.js` | the board: its entries, who has a task, who may message whom |
+| `src/board-client.js` | a session's side of it: the tool server, the hook, and `claude-tracker board` |
 | `src/signin.js` | a profile's sign-in, read and moved the way Claude Code keeps it |
 | `src/billing.js` | projects the subscription cycle from its start date |
 | `src/agents.js` | other coding agents' sessions: reading, storing, running now, and what the dashboards show of them |
