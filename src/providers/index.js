@@ -97,8 +97,9 @@ export const providerLabel = (id) => providerOf(id)?.label ?? id;
  *                           `modelsComplete` false when it takes models its list lacks; `efforts` []
  *                           when it takes none, null when it could not be asked. As the program
  *                           itself says, where it can, so the answer does not go stale
- *   start({ model, effort, skipPermissions, dir }) the command line that starts one, to be run in
+ *   start({ model, effort, skipPermissions, dir, board }) the command line that starts one, to be run in
  *                           `dir`; throws for what it can't be told
+ *   board                   optional: true when `start` can give it the board (board.js), asked with `board: true`
  *   command(name, arg)      what to type for 'exit', 'compact', 'clear', 'model', 'context' or 'resume';
  *                           null for one it has not: ask, then offer it
  *   mode                    optional: { keys, read(screen) } to change its permission mode and
@@ -157,7 +158,7 @@ export const startable = () => Promise.all(DRIVEN.map(async ({ id, label, sessio
   id, label, installed: !!programFile(session.program), ...(await readiness({ session })), readOnly: session.readOnly ?? null, ...(await session.choices()),
   can: {
     commands: COMMANDS.filter((c) => session.command(c)),
-    permissionModes: !!session.mode, accounts: !!session.account, skipPermissions: takes(session, { skipPermissions: true }),
+    permissionModes: !!session.mode, accounts: !!session.account, skipPermissions: takes(session, { skipPermissions: true }), board: !!session.board,
   },
 })));
 function takes(session, options) {

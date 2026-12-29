@@ -43,7 +43,8 @@
             ],
             "permissionModes": true,
             "accounts": true,
-            "skipPermissions": true
+            "skipPermissions": true,
+            "board": true
           }
         },
         {
@@ -96,7 +97,8 @@
             ],
             "permissionModes": false,
             "accounts": false,
-            "skipPermissions": false
+            "skipPermissions": false,
+            "board": false
           }
         },
         {
@@ -125,7 +127,8 @@
             "commands": [],
             "permissionModes": false,
             "accounts": false,
-            "skipPermissions": false
+            "skipPermissions": false,
+            "board": false
           }
         }
       ],

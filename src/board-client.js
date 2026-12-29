@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { execFileSync, spawn } from 'node:child_process';
@@ -12,7 +13,8 @@ import { DATA_DIR, HOME } from './paths.js';
  */
 
 const read = (f) => { try { return fs.readFileSync(path.join(DATA_DIR, f), 'utf8').trim(); } catch { return null; } };
-const anyOn = () => { try { return Object.keys(JSON.parse(read('board.json')).projects ?? {}).length > 0; } catch { return false; } };
+const settings = () => { try { return JSON.parse(read('board.json')).projects ?? {}; } catch { return {}; } };
+const anyOn = () => Object.keys(settings()).length > 0;
 
 /**
  * The Claude Code session this runs in, or null at a plain terminal: the one
@@ -147,38 +149,43 @@ async function mcp() {
 
 /* --- the command ---------------------------------------------------------------------- */
 
-const HOOKED = ['SessionStart', 'UserPromptSubmit', 'PostToolUse'];
-const SH = 'command -v claude-tracker >/dev/null && claude-tracker board hook 2>/dev/null; true';
-
-/** Give a project's sessions the tools and the hook, in files the project keeps. Beside what is there; twice changes nothing. */
-function connect(dir) {
-  const edit = (file, fn) => {
-    const f = path.join(dir, file);
-    let d = {};
-    try { d = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (err) { if (err.code !== 'ENOENT') throw new Error(`${f} is not valid JSON: left as it was`); }
-    const was = JSON.stringify(d);
-    fn(d);
-    if (JSON.stringify(d) === was) return console.log(`ok      ${f}`);
-    fs.mkdirSync(path.dirname(f), { recursive: true });
-    fs.writeFileSync(f, `${JSON.stringify(d, null, 2)}\n`);
-    return console.log(`wrote   ${f}`);
-  };
-  edit('.mcp.json', (d) => { (d.mcpServers ??= {}).board = { command: 'claude-tracker', args: ['board', 'mcp'] }; });
-  edit('.claude/settings.json', (d) => {
-    // Or Claude Code asks about the server the first time, and leaves it out unless told otherwise.
-    if (!(d.enabledMcpjsonServers ??= []).includes('board')) d.enabledMcpjsonServers.push('board');
-    for (const e of HOOKED) {
-      const groups = ((d.hooks ??= {})[e] ??= []);
-      if (!groups.some((g) => g.hooks?.some((h) => h.command === SH))) groups.push({ hooks: [{ type: 'command', command: SH, timeout: 5 }] });
+/** `claude` with the board, as the tracker starts one, in this folder; ends as it does. All it is given goes to it. */
+async function claude(args) {
+  const [{ boardFlags }, { projectOf }] = await Promise.all([import('./providers/claude.js'), import('./machine.js')]);
+  const project = projectOf(process.cwd());
+  let flags = [], own = null;
+  if (!Object.hasOwn(settings(), project)) console.error(`The board is off for ${project}, so this Claude starts without it. To have it: claude-tracker board on ${project}`);
+  else {
+    let given = null;
+    args = [...args];
+    for (let i = 0; i < args.length && args[i] !== '--'; i++) {
+      const m = /^--settings(?:=(.*))?$/s.exec(args[i]);
+      if (m) { given = m[1] ?? args[i + 1]; args.splice(i--, m[1] === undefined ? 2 : 1); }
     }
-  });
-  console.log('Commit both; its next sessions have them. Nothing is shared until the owner runs: claude-tracker board on <project>');
+    if (given != null) {
+      try { given = JSON.parse(given.trim().startsWith('{') ? given : fs.readFileSync(given, 'utf8')); } catch (err) { throw new Error(`--settings: ${err.message}`); }
+    }
+    // Any left by one that was killed.
+    for (const f of fs.readdirSync(DATA_DIR)) {
+      const pid = /^board-settings-(\d+)\.json$/.exec(f)?.[1];
+      try { if (pid) process.kill(Number(pid), 0); } catch (err) { if (err.code === 'ESRCH') fs.rmSync(path.join(DATA_DIR, f), { force: true }); }
+    }
+    flags = boardFlags(given);
+    if (given) own = flags.at(-1);
+  }
+  try {
+    const child = spawn('claude', [...flags, ...args], { stdio: 'inherit' });
+    // The terminal's Ctrl-C reaches both, and is Claude's to answer; one sent here alone is passed on.
+    process.on('SIGINT', () => {});
+    for (const s of ['SIGTERM', 'SIGHUP']) process.on(s, () => child.kill(s));
+    process.exitCode = await new Promise((r, no) => { child.on('error', (e) => no(e.code === 'ENOENT' ? new Error('claude is not on the PATH') : e)); child.on('close', (c, s) => r(c ?? 128 + os.constants.signals[s])); });
+  } finally { if (own) fs.rmSync(own, { force: true }); }
 }
 
 const USAGE = `claude-tracker board [<project>]          its tasks, and messages not yet read
 claude-tracker board on|off <project>     the owner's: let its sessions share work
       --may-message "<project>/<session> > <session>"   who may message whom, * for any; several with commas
-claude-tracker board connect [<folder>]   give a project's sessions the tools and the hook
+claude-tracker board claude [args…]       start Claude in this folder with its board, as the tracker's own starts have it
 claude-tracker board run <task> -- <command>   run it, and record what it printed on the task
 claude-tracker board <tool> '<json>'      any of: ${Object.keys(TOOLS).join(', ')}`;
 
@@ -187,7 +194,7 @@ export async function runBoard(argv) {
   if (cmd === 'mcp') return mcp();
   if (cmd === 'hook') return hook().catch(() => {});   // a session never waits on, or fails for, the board
   try {
-    if (cmd === 'connect') return connect(path.resolve(rest[0] ?? '.'));
+    if (cmd === 'claude') return await claude(rest);
     if (cmd === '--help' || cmd === 'help') return console.log(USAGE);
     if (cmd === 'on' || cmd === 'off') {
       if (inClaude() && process.env.BOARD_OWNER_ASKED !== '1') throw new Error('only the owner turns a board on or off. If they asked for this in this conversation: BOARD_OWNER_ASKED=1');
@@ -195,7 +202,9 @@ export async function runBoard(argv) {
       const i = rest.indexOf('--may-message');
       const mayMessage = i > 0 ? String(rest[i + 1] ?? '').split(',').map((p) => p.split('>').map((x) => x.trim())) : undefined;
       const { projects } = await ask('settings', { project: rest[0], on: cmd === 'on', mayMessage }, { session: null });
-      return console.log(`on for: ${Object.keys(projects).join(', ') || 'no project'}`);
+      console.log(`on for: ${Object.keys(projects).join(', ') || 'no project'}`);
+      if (cmd === 'on') console.log('Only sessions started from now on have it: those the tracker starts, and those you start with: claude-tracker board claude');
+      return undefined;
     }
     if (cmd === 'run') {
       const at = rest.indexOf('--');

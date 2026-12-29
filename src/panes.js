@@ -3,7 +3,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isOn } from './board.js';
 import { db } from './db.js';
+import { projectOf } from './machine.js';
 import { DATA_DIR, ensureDataDir, HOME } from './paths.js';
 import { checkReady, DRIVEN, driverOf, toStart } from './providers/index.js';
 import { stripAnsi } from './providers/util.js';
@@ -640,7 +642,7 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
     let st;
     try { st = fs.statSync(full); } catch { throw new Error(`${dir} does not exist`); }
     if (!st.isDirectory()) throw new Error(`${dir} is not a directory`);
-    let typed = agent.start({ model, effort, skipPermissions, dir: full });
+    let typed = agent.start({ model, effort, skipPermissions, dir: full, ...(agent.board && isOn(projectOf(fs.realpathSync(full))) ? { board: true } : {}) });
     if (env && Object.keys(env).length) typed = withEnv(env, typed);
     // On the tmux server the sessions here already use.
     const socket = on !== undefined ? on : [...live.values()].find((s) => s.pane)?.socket ?? null;

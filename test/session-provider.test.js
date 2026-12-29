@@ -145,20 +145,23 @@ test('with more than one to start, a start says which: none is taken for granted
   assert.deepEqual([never.status, never.body.error], [400, 'Pal always asks']);
 });
 
+/** The command line in a pane, as ps has it. */
+const line = (name) => { const pid = tmux('list-panes', '-t', `=${name}:`, '-F', '#{pane_pid}').stdout.trim(); return spawnSync('ps', ['-ax', '-o', 'ppid=,args='], { encoding: 'utf8' }).stdout.split('\n').find((l) => l.trim().startsWith(`${pid} `)) ?? ''; };
+
 test('what each provider takes is its own to say, and a start is held to it', { skip, timeout: 90_000 }, async () => {
   const { providers } = await rec('providers', 'owner', 'GET', '/providers');
   assert.deepEqual(providers, [
     { id: 'claude-code', label: 'Claude Code', installed: true, signedIn: null, steps: [], readOnly: null,
       models: [{ id: 'fable', label: 'Fable' }, { id: 'opus', label: 'Opus' }, { id: 'sonnet', label: 'Sonnet' }], modelsComplete: false,
       efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
-      can: { commands: ['compact', 'clear', 'model'], permissionModes: true, accounts: true, skipPermissions: true } },
+      can: { commands: ['compact', 'clear', 'model'], permissionModes: true, accounts: true, skipPermissions: true, board: true } },
     { id: 'codex', label: 'Codex', installed: true, signedIn: false,
       steps: [{ what: 'sign in', run: 'codex login', why: null }, { what: 'let its sandbox work: until then it can run no command', run: null, why: 'bwrap: Operation not permitted' }],
       readOnly: providers.find((p) => p.id === 'codex').readOnly,
       models: [{ id: 'gpt-a', label: 'GPT-A', efforts: ['low', 'high', 'max'] }, { id: 'gpt-b', label: 'GPT-B', efforts: ['low', 'high'] }], modelsComplete: true, efforts: ['low', 'high'],
-      can: { commands: ['compact', 'clear', 'model'], permissionModes: false, accounts: false, skipPermissions: false } },
+      can: { commands: ['compact', 'clear', 'model'], permissionModes: false, accounts: false, skipPermissions: false, board: false } },
     { id: 'pal', label: 'Pal', installed: false, signedIn: null, steps: [], readOnly: null, models: [{ id: 'small', label: 'Pal Small' }, { id: 'large', label: 'Pal Large' }], modelsComplete: true,
-      efforts: ['little', 'great'], can: { commands: [], permissionModes: false, accounts: false, skipPermissions: false } },
+      efforts: ['little', 'great'], can: { commands: [], permissionModes: false, accounts: false, skipPermissions: false, board: false } },
   ]);
   assert.deepEqual((await ok('director', 'GET', '/providers')).providers, providers);
 
@@ -174,7 +177,6 @@ test('what each provider takes is its own to say, and a start is held to it', { 
   assert.ok(!tmux('list-sessions', '-F', '#{session_name}').stdout.includes('choices'), 'nothing opened for any of them');
 
   // Each told its own way; a model Claude Code's list lacks goes through.
-  const line = (name) => { const pid = tmux('list-panes', '-t', `=${name}:`, '-F', '#{pane_pid}').stdout.trim(); return spawnSync('ps', ['-ax', '-o', 'ppid=,args='], { encoding: 'utf8' }).stdout.split('\n').find((l) => l.trim().startsWith(`${pid} `)) ?? ''; };
   const c = await rec('start with a provider, model and effort', 'owner', 'POST', '/sessions', { cwd, name: 'choice-claude', provider: 'claude-code', model: 'claude-next-9', effort: 'xhigh' });
   assert.match(line('choice-claude'), / --model claude-next-9 --effort xhigh$/);
   const p = await rec('start with another provider', 'director', 'POST', '/sessions', { cwd, name: 'choice-pal', provider: 'pal', model: 'large', effort: 'great', ref: 'job-c' });
@@ -185,6 +187,7 @@ test('what each provider takes is its own to say, and a start is held to it', { 
   // Whose each is, wherever a session is told of.
   const { sessions } = await ok('owner', 'GET', '/sessions');
   assert.deepEqual([c, p, plain].map((x) => sessions.find((s) => s.id === x.id).provider), ['claude-code', 'pal', 'claude-code']);
+  await threadOf(p.id);   // Slack opens it in its own time
   assert.equal((await rec('a session', 'owner', 'GET', `/sessions/${p.id}`)).provider, 'pal');
   assert.equal((await ok('director', 'GET', '/sessions')).sessions.find((s) => s.id === p.id).provider, 'pal');
   const e = await event('its start', (x) => x.kind === 'started' && x.session === p.id);
@@ -194,6 +197,31 @@ test('what each provider takes is its own to say, and a start is held to it', { 
   for (const x of [c, p, plain]) await ok('owner', 'POST', `/sessions/${x.id}/stop`);
   await until('them gone', async () => (await ok('owner', 'GET', '/sessions')).sessions.every((s) => !/^choice-/.test(s.tmux)));
   for (const n of ['claude', 'pal', 'none']) tmux('kill-session', '-t', `=choice-${n}`);
+});
+
+test('a project\'s board goes with the sessions started there, told on the command line, where the provider can take it', { skip, timeout: 90_000 }, async () => {
+  const repo = work('board-app'), tree = path.join(home, 'work', 'board-tree');
+  const git = (...a) => assert.equal(spawnSync('git', ['-C', repo, '-c', 'user.name=T', '-c', 'user.email=t@example.com', ...a]).status, 0);
+  git('init', '-q'); git('commit', '-q', '--allow-empty', '-m', 'one'); git('worktree', 'add', '-q', '-b', 'side', tree);
+  const start = async (who, name, body) => { const r = await ok(who, 'POST', '/sessions', { name: `board-${name}`, provider: 'claude-code', cwd: repo, ...body }); return { ...r, line: line(`board-${name}`) }; };
+  const flags = ` --mcp-config ${path.join(data, 'board-mcp.json')} --settings ${path.join(data, 'board-settings.json')}`;
+  const on = (is) => ok('owner', 'POST', '/board/settings', { project: 'board-app', on: is });
+
+  const before = await start('owner', 'before', { model: 'opus' });
+  assert.ok(before.line.endsWith(` ${repo} --model opus`), before.line);
+  await on(true);
+  const all = [before, await start('owner', 'owner', { model: 'opus' }), await start('director', 'tree', { cwd: tree, ref: 'job-b' }), await start('owner', 'other', { cwd: work('plain') }), await start('owner', 'pal', { provider: 'pal' })];
+  assert.ok(all[1].line.endsWith(` ${repo} --model opus${flags}`), all[1].line);
+  assert.ok(all[2].line.endsWith(` ${tree}${flags}`), 'a worktree is its project');
+  assert.ok(all[3].line.endsWith(` ${work('plain')}`), 'another project has none');
+  assert.ok(!all[4].line.includes('board-mcp'), 'nor one that can\'t take it');
+  await on(false);
+  all.push(await start('owner', 'after', {}));
+  assert.ok(all[5].line.endsWith(` ${repo}`), all[5].line);
+  assert.equal(spawnSync('git', ['-C', repo, 'status', '--porcelain'], { encoding: 'utf8' }).stdout, '', 'nothing is put in the project');
+  for (const x of all) await ok('owner', 'POST', `/sessions/${x.id}/stop`);
+  await until('them gone', async () => (await ok('owner', 'GET', '/sessions')).sessions.every((s) => !/^board-/.test(s.tmux)));
+  for (const n of ['before', 'owner', 'tree', 'other', 'pal', 'after']) tmux('kill-session', '-t', `=board-${n}`);
 });
 
 test('a Claude Code that says less is not guessed for', async () => {

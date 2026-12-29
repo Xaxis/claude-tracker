@@ -763,11 +763,22 @@ run and what they printed, what was decided, and messages. It is **off for
 every project** until you turn it on:
 
 ```sh
-claude-tracker board connect ~/code/my-app   # once: gives its sessions the tools and the hook, and allows that tool server there (commit both files)
 claude-tracker board on my-app               # on each machine; `off` stops it and keeps what is there
 claude-tracker board on my-app --may-message "my-app/* > *, my-lib/lead > *"   # who may message its sessions
+claude-tracker board claude                  # start Claude in this folder with its board; what follows goes to `claude`
 claude-tracker board my-app                  # its open tasks, and messages not read yet
 ```
+
+Nothing is put in the project or in your settings. A Claude Code session has the
+board from its start: the tracker adds `--mcp-config` (the board's tools) and
+`--settings` (the hook that shows messages) to the command line of each one it
+starts there, and `board claude` does the same for one you start by hand. The two
+files are in the tracker's data folder, and add to the tools and hooks you and the
+project have. So **turning a board on reaches only sessions started afterwards**;
+one already running has it once you leave it and go on with
+`claude-tracker board claude --continue`. A git worktree counts as its project.
+With the board off, both start Claude as ever. `GET /providers` says which
+providers can take it (`can.board`).
 
 - **A task has one holder.** `claim` is settled on the machine the task was made
   on, so of any number that claim it at once, one has it. That machine has to be

@@ -92,7 +92,7 @@ test('it is off until the owner turns it on, and no session can', { timeout: 120
   const r = await a.under('ann-1', 'ann', 'app', ['board', 'on', 'app']);
   assert.equal(r.code, 1);
   assert.match(r.err, /only the owner/);
-  for (const m of [a, b]) assert.equal(m.cli('board', 'on', 'app').status, 0);
+  for (const m of [a, b]) assert.match(m.cli('board', 'on', 'app').stdout, /^on for: app\nOnly sessions started from now on have it/);
   assert.equal((await a.api('POST', '/settings', { project: 'app', on: false }, 'board', { 'x-session': 'ann-1' })).status, 403);
   assert.equal((await a.api('POST', '/settings', { project: 'app', on: false }, 'director')).status, 403);
   assert.equal((await a.api('POST', '/tasks', {}, 'board', { 'x-session': 'nobody' })).status, 403, 'a session that is not running here');
@@ -247,18 +247,56 @@ test('a planner\'s task is made once, claimed for the session it started, and ev
   await ann.no('tasks', {}, /the board is off for app/);
 });
 
-test('connecting a project keeps what its files hold, and twice changes nothing', () => {
-  const dir = a.folder('app');
-  fs.mkdirSync(path.join(dir, '.claude'));
-  fs.writeFileSync(path.join(dir, '.claude', 'settings.json'), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'mine' }] }] }, model: 'x' }));
-  assert.equal(a.cli('board', 'connect', dir).status, 0);
-  const files = () => ['.mcp.json', '.claude/settings.json'].map((f) => fs.readFileSync(path.join(dir, f), 'utf8'));
-  const first = files();
-  const s = JSON.parse(first[1]);
-  assert.equal(s.model, 'x');
-  assert.deepEqual(s.enabledMcpjsonServers, ['board']);
-  assert.deepEqual(s.hooks.SessionStart.map((g) => g.hooks[0].command === 'mine'), [true, false]);
-  assert.equal(JSON.parse(first[0]).mcpServers.board.command, 'claude-tracker');
-  assert.equal(a.cli('board', 'connect', dir).status, 0);
-  assert.deepEqual(files(), first);
+test('`board claude` starts Claude with the board beside all it is given, and leaves the project as it was', { timeout: 60_000 }, async () => {
+  const bin = path.join(root, 'path');
+  fs.mkdirSync(bin);
+  // Says what it was started with, and what its settings held then.
+  fs.writeFileSync(path.join(bin, 'claude'), `#!${process.execPath}
+const args = process.argv.slice(2), at = args.indexOf('--settings') + 1;
+console.log(JSON.stringify({ args, settings: at && JSON.parse(require('fs').readFileSync(args[at], 'utf8')) }));
+process.exit(7);`, { mode: 0o755 });
+  const start = (cwd, ...args) => {
+    const r = spawnSync(process.execPath, [CLI, 'board', 'claude', ...args], { cwd, encoding: 'utf8', env: { ...a.env, PATH: `${bin}:${a.env.PATH}` } });
+    assert.equal(r.status, 7, `it ends as Claude did: ${r.stderr}`);
+    return { ...JSON.parse(r.stdout), err: r.stderr };
+  };
+  const off = start(a.folder('app'), '--model', 'x', 'do it');
+  assert.deepEqual(off.args, ['--model', 'x', 'do it']);
+  assert.match(off.err, /The board is off for app/);
+
+  const lib = a.folder('lib'), tree = path.join(a.home, 'work', 'elsewhere');
+  execFileSync('git', ['-C', lib, 'worktree', 'add', '-q', '-b', 'side', tree]);
+  const mcp = path.join(a.data, 'board-mcp.json'), set = path.join(a.data, 'board-settings.json');
+  for (const dir of [lib, tree]) {
+    const on = start(dir, '-c', 'do it');
+    assert.deepEqual(on.args, ['--mcp-config', mcp, '--settings', set, '-c', 'do it']);
+    assert.deepEqual(Object.keys(on.settings.hooks), ['SessionStart', 'UserPromptSubmit', 'PostToolUse']);
+    assert.equal(execFileSync('git', ['-C', dir, 'status', '--porcelain'], { encoding: 'utf8' }), '');
+  }
+  for (const f of [mcp, set]) assert.equal(fs.statSync(f).mode & 0o777, 0o600);
+
+  // Of two --settings Claude Code takes one, so the owner's go in with the hook, and are not left behind.
+  const mine = { model: 'm', hooks: { PostToolUse: [{ hooks: [{ type: 'command', command: 'mine' }] }], Stop: [] } };
+  const file = path.join(root, 'mine.json');
+  fs.writeFileSync(file, JSON.stringify(mine));
+  for (const given of [['--settings', file], ['--settings', JSON.stringify(mine)], [`--settings=${file}`]]) {
+    const both = start(lib, '-p', ...given, 'do it');
+    assert.equal(both.args.filter((x) => x.startsWith('--settings')).length, 1);
+    assert.deepEqual(both.args.slice(4), ['-p', 'do it']);
+    assert.equal(both.settings.model, 'm');
+    assert.deepEqual(both.settings.hooks.PostToolUse.map((g) => g.hooks[0].command === 'mine'), [true, false]);
+    assert.deepEqual(both.settings.hooks.Stop, []);
+  }
+  assert.deepEqual(fs.readdirSync(a.data).filter((f) => /^board-settings-/.test(f)), []);
+
+  // What the files name works from anywhere, with none of this on the PATH.
+  const { hooks } = JSON.parse(fs.readFileSync(set, 'utf8')), { board } = JSON.parse(fs.readFileSync(mcp, 'utf8')).mcpServers;
+  const bare = { HOME: a.home, PATH: '/usr/bin:/bin' };
+  const kim = await a.session('kim-1', 'kim', 'lib');
+  await a.api('POST', '/say', { to: 'kim-1', text: 'by the hook' });
+  const said = spawnSync('sh', ['-c', hooks.PostToolUse[0].hooks[0].command], { env: bare, cwd: root, encoding: 'utf8', input: JSON.stringify({ session_id: 'kim-1', hook_event_name: 'PostToolUse' }) });
+  assert.match(said.stdout, /by the hook/);
+  await kim.end();
+  const served = spawnSync(board.command, board.args, { env: { ...bare, ...board.env }, cwd: root, encoding: 'utf8', input: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n' });
+  assert.ok(JSON.parse(served.stdout).result.tools.some((x) => x.name === 'claim'));
 });

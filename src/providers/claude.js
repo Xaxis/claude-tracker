@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { HOME, discoverProfiles, registryEntry } from '../paths.js';
-import { programFile, readJson, short, stripAnsi, tilde } from './util.js';
+import { DATA_DIR, HOME, REPO_DIR, discoverProfiles, ensureDataDir, nodeBinary, registryEntry } from '../paths.js';
+import { programFile, readJson, readText, short, stripAnsi, tilde } from './util.js';
 
 /**
  * Anthropic's Claude Code: how its sessions are found, read and driven (the
@@ -427,6 +427,38 @@ async function choices() {
   return asked.answer;
 }
 
+/* --- the board --------------------------------------------------------------------- */
+
+const quoted = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
+
+/**
+ * What gives a Claude Code the board: its tool server and its hook, named on
+ * the command line, so nothing is written in a project or in the user's
+ * settings. Both add to what those hold, and a server named there is not asked
+ * about. The files are in the tracker's own folder, for this user alone.
+ *
+ * Of two --settings Claude Code takes only the last, so `settings`, the ones
+ * the person gave it, go into one file with the hook, this process's own.
+ */
+export function boardFlags(settings = null) {
+  const cli = path.join(REPO_DIR, 'bin', 'cli.js');
+  const file = (name, doc) => {
+    const f = path.join(ensureDataDir(), name), text = `${JSON.stringify(doc, null, 2)}\n`;
+    if (readText(f) !== text) {
+      fs.writeFileSync(`${f}.${process.pid}`, text, { mode: 0o600 });
+      fs.renameSync(`${f}.${process.pid}`, f);
+    }
+    return f;
+  };
+  const group = { hooks: [{ type: 'command', command: `CLAUDE_TRACKER_DIR=${quoted(DATA_DIR)} ${quoted(nodeBinary())} ${quoted(cli)} board hook 2>/dev/null; true`, timeout: 5 }] };
+  const hooks = { ...settings?.hooks };
+  for (const e of ['SessionStart', 'UserPromptSubmit', 'PostToolUse']) hooks[e] = [...hooks[e] ?? [], group];
+  return [
+    '--mcp-config', file('board-mcp.json', { mcpServers: { board: { command: nodeBinary(), args: [cli, 'board', 'mcp'], env: { CLAUDE_TRACKER_DIR: DATA_DIR } } } }),
+    '--settings', file(settings ? `board-settings-${process.pid}.json` : 'board-settings.json', { ...settings, hooks }),
+  ];
+}
+
 /* --- the provider ----------------------------------------------------------------- */
 
 const COMMANDS = new Set(['compact', 'clear', 'model', 'context', 'resume', 'exit']);
@@ -454,9 +486,10 @@ export default {
     interruptKeys: ['esc'],
 
     choices,
-    start({ model, effort, skipPermissions }) {
+    board: true,
+    start({ model, effort, skipPermissions, board }) {
       const base = process.env.CLAUDE_TRACKER_LAUNCH || 'claude';
-      return `${base}${skipPermissions ? ' --dangerously-skip-permissions' : ''}${model ? ` --model ${model}` : ''}${effort ? ` --effort ${effort}` : ''}`;
+      return `${base}${skipPermissions ? ' --dangerously-skip-permissions' : ''}${model ? ` --model ${model}` : ''}${effort ? ` --effort ${effort}` : ''}${board ? ` ${boardFlags().map((a) => (a.startsWith('--') ? a : quoted(a))).join(' ')}` : ''}`;
     },
     command: (name, arg = '') => (COMMANDS.has(name) ? `/${name}${arg ? ` ${arg}` : ''}` : null),
 
