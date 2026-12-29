@@ -571,6 +571,10 @@ export function saveState(id, state) {
     const b = obj(state.build);
     kept.build = b && clean(b.id, 40) && num(b.at) ? { id: clean(b.id, 40), at: num(b.at) } : { id: null, at: null };
   }
+  // Whether it updates itself; none from a tracker of before that.
+  const up = obj(state?.update), of = (x) => (obj(x) ? { behind: num(x.behind), why: clean(x.why, 300), stuck: !!x.stuck,
+    last: obj(x.last) ? { from: clean(x.last.from, 40), to: clean(x.last.to, 40), at: num(x.last.at), ok: !!x.last.ok, error: clean(x.last.error, 300) } : null } : null);
+  if (up) kept.update = { on: !!up.on, tracker: of(up.tracker), core: of(up.core) };
   const now = Date.now();
   stmt('UPDATE sync_machines SET state = ?, state_at = ?, last_seen = ? WHERE machine_id = ?')
     .run(JSON.stringify(kept), now, now, id);

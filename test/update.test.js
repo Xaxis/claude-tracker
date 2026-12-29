@@ -168,3 +168,14 @@ test('the running tracker takes a new version, goes back from one that does not 
   assert.equal(p.head(), good);
   assert.equal(updateState().tracker.why, null);
 });
+
+test('whether another machine updates itself is kept with what it reports, or the owner would be told to do it by hand', async () => {
+  const { db } = await import('../src/db.js');
+  const { remoteMachines, saveState } = await import('../src/replica.js');
+  db().prepare('INSERT INTO sync_machines (machine_id, name, epoch, last_seen) VALUES (?,?,?,?)').run('m1', 'Mac', 'e', Date.now());
+  const up = { on: true, tracker: { behind: 1, why: null, stuck: false, last: { from: 'a1', to: 'b2', at: 5, ok: false, error: 'it did not answer' } }, core: null };
+  const theirs = (update) => { saveState('m1', { build: { id: 'abc1234', at: 1 }, ...(update ? { update } : {}) }); return remoteMachines()[0].update; };
+  assert.deepEqual(theirs(up), up);
+  assert.match(updateNote('Mac', 'older', theirs(up)), /updates itself within minutes/);
+  assert.match(updateNote('Mac', 'older', theirs(null)), /once: git pull/);
+});
