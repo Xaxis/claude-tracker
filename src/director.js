@@ -631,7 +631,7 @@ export function startDirector({ hands, log = () => {} }) {
     }
   }
 
-  /** The provider a start names; unsaid, the only one signed in here. Refused, saying what to do, when it is not. */
+  /** The provider a start names; unsaid, the only one signed in here that can do more than read. Refused, saying what to do, when it is not. */
   async function providerFor(body) {
     let provider;
     try { provider = await toStart(body.provider ?? null); } catch (err) { throw new Refused(400, err.message); }

@@ -120,11 +120,13 @@ export const whoIs = (id) => driverOf(id)?.who ?? providerLabel(id);
 
 const readiness = async ({ session }) => (await session.ready?.()) ?? { signedIn: null, steps: [] };
 
-/** The provider a start names, or the only one that is signed in here. */
+/** The provider a start names, or the only one signed in here whose sessions can do more than read. */
 export async function toStart(id = null) {
   if (id != null) return DRIVEN.find((p) => p.id === id) ?? (() => { throw new Error(`provider: one of ${DRIVEN.map((p) => p.id).join(', ')}`); })();
   const could = [];
   for (const p of DRIVEN) if ((await readiness(p)).signedIn !== false) could.push(p);
+  const able = could.filter((p) => !p.session.readOnly);
+  if (able.length === 1) return able[0];
   if (could.length === 1) return could[0];
   throw new Error(`provider: say which - ${(could.length ? could : DRIVEN).map((p) => p.id).join(', ')}`);
 }

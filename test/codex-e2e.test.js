@@ -121,8 +121,9 @@ test('signed in, it is started on the model and effort asked for, told what to d
   // What `codex login --with-api-key` leaves, with no key in it: the stand-in asks for none.
   fs.writeFileSync(path.join(ch, 'auth.json'), JSON.stringify({ auth_mode: 'apikey', OPENAI_API_KEY: 'none' }), { mode: 0o600 });
   assert.equal((await ok('owner', 'GET', '/providers')).providers.find((x) => x.id === 'codex').signedIn, true);
-  const which = await call('owner', 'POST', '/sessions', { cwd: work('dir') });
-  assert.equal(which.body.error, 'provider: say which - claude-code, codex');
+  // Signing in to one that may only read changes nothing for a start that names none.
+  const unsaid = await ok('owner', 'POST', '/sessions', { cwd: work('unsaid2'), name: 'unsaid2' });
+  assert.equal((await ok('owner', 'GET', `/sessions/${unsaid.id}`)).provider, 'claude-code');
   const bad = await call('owner', 'POST', '/sessions', { cwd: work('dir'), provider: 'codex', model: 'gpt-6-luna', effort: 'ultra' });
   assert.match(bad.body.error, /^effort: Codex has no ultra - one of low, /);
   const r = await ok('director', 'POST', '/sessions', { cwd: work('dir'), provider: 'codex', name: 'dir', model: 'gpt-6-luna', effort: 'high', prompt: 'hello' });

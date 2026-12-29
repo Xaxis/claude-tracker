@@ -593,6 +593,8 @@ from there.
     is what is left to do, `{ what, run, why }`, `run` the command for it: until
     it is signed in a start is refused with them. `readOnly`, when not null, says
     why one started here may only read: don't offer it work that writes.
+    A start that names no provider goes to the only one signed in that can
+    write; with several it is refused, naming them.
   - `POST /sessions` `{ cwd, prompt?, provider?, model?, effort?, name?, account? }`
     starts one in a new tmux session, as `new` does in Slack. A model or effort
     left out is not mentioned to it, so its own default holds; an effort it
