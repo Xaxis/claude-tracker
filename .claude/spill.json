@@ -1,0 +1,1 @@
+{"jobs": [{"match": "node --test test/(core|landing|providers|prompts)\\.test\\.js", "os": ["linux", "darwin"], "cores": 2, "memGb": 2, "minutes": 5}]}
