@@ -539,6 +539,20 @@ CREATE TABLE IF NOT EXISTS board_reads (
   at      INTEGER NOT NULL,
   PRIMARY KEY (entry, session)
 );
+
+-- Sessions started for a planner's own name for the work (its ref), so asking
+-- again gives the one started and never a second (director.js, startOnce).
+CREATE TABLE IF NOT EXISTS director_starts (
+  ref     TEXT PRIMARY KEY,                -- <director|owner>:<its ref>
+  at      INTEGER NOT NULL,
+  socket  TEXT,                            -- the tmux server it was put on
+  pane    TEXT,
+  tmux    TEXT,
+  cwd     TEXT NOT NULL,
+  profile TEXT,
+  prompt  TEXT,                            -- its first message, until that is typed
+  session TEXT                             -- once it is up
+);
 `;
 
 /**

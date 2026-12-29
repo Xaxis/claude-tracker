@@ -12,7 +12,7 @@ import { startWatcher } from './watcher.js';
 import { agentOverview, agentLive, agentHistory, agentModels, agentSessions } from './agents.js';
 import { listAccounts } from './accounts.js';
 import { notify } from './notify.js';
-import { PROTOCOL, CONSOLE, advertise, startSync } from './sync.js';
+import { PROTOCOL, advertise, startSync } from './sync.js';
 import { plan, runFailover } from './failover.js';
 import { send, onSend } from './notify.js';
 import { setMeta } from './db.js';
@@ -607,7 +607,7 @@ function startDriving({ sync, log }) {
     const all = new Map();
     try { for (const m of remoteMachines()) all.set(m.id, { id: m.id, name: m.name, link: null }); } catch { /* only those connected */ }
     for (const l of sync()?.links() ?? []) if (l.peer && Date.now() - l.heardAt < 30_000) all.set(l.peer.id, { id: l.peer.id, name: l.peer.name, link: l });
-    return [...all.values()].map((p) => ({ ...p, online: !!p.link, ready: !!p.link && p.link.peer.console >= CONSOLE }));
+    return [...all.values()].map((p) => ({ ...p, online: !!p.link, ready: !!p.link && p.link.peer.console >= 1, starts: !!p.link && p.link.peer.console >= 2 }));
   }
 
   /** Ask a synced machine's director to do something for the owner there; refused, naming it, when it can't. */
@@ -640,6 +640,7 @@ function startDriving({ sync, log }) {
     const needed = bridge.active || watchers.size > 0 || director.wanted();
     if (needed && !panes) {
       panes = startPanes({
+        onFirst: (pane) => director.firstTyped(pane),
         onSessions: (list) => { bridge.sessions(null, list); director.sessions(list); tell({ k: 'sessions', list }); },
         onItems: (id, items) => { bridge.items(null, id, items); director.items(id, items); tell({ k: 'items', id, items }); },
       });

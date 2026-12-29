@@ -34,31 +34,35 @@ export function boardSettings() {
 export const isOn = (project) => !!project && Object.hasOwn(boardSettings(), project);
 
 /**
- * Turn a project's board on or off. `allow` says which sessions may message
+ * Turn a project's board on or off. `mayMessage` says which sessions may message
  * its own: pairs of [from, to], from as "project/session" and to as a session
  * of this project, with * for any part. Unsaid, its own sessions may.
  */
-export function setBoard({ project, on, allow }) {
+export function setBoard({ project, on, mayMessage: allow }) {
   if (typeof project !== 'string' || !/^[\w.@+-]{1,100}$/.test(project)) no(400, 'project: its name, as the dashboard shows it');
   if (typeof on !== 'boolean') no(400, 'on: true or false');
   if (allow != null && (!Array.isArray(allow) || allow.length > 50
-    || allow.some((p) => !Array.isArray(p) || p.length !== 2 || p.some((x) => typeof x !== 'string' || !x || x.length > 200)))) no(400, 'allow: pairs of [from, to]');
+    || allow.some((p) => !Array.isArray(p) || p.length !== 2 || p.some((x) => typeof x !== 'string' || !x || x.length > 200)))) no(400, 'mayMessage: pairs of [from, to]');
   const projects = boardSettings();
-  if (on) projects[project] = { ...projects[project], ...(allow ? { allow } : {}) }; else delete projects[project];
+  if (on) projects[project] = { ...projects[project], ...(allow ? { mayMessage: allow } : {}) }; else delete projects[project];
   ensureDataDir();
   const tmp = `${SETTINGS}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, `${JSON.stringify({ projects }, null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(tmp, SETTINGS);
-  return { projects };
+  return boardState();
 }
+
+/** The projects whose board is on, each with who may message its sessions. */
+export const boardState = () => ({ projects: Object.fromEntries(Object.entries(boardSettings()).map(([p, s]) => [p, { on: true, mayMessage: rulesOf(p, s) }])) });
+const rulesOf = (project, s) => s?.mayMessage ?? [[`${project}/*`, '*']];
 
 const like = (pattern, s) => new RegExp(`^${pattern.split('*').map((x) => x.replace(/[\\^$.|?+()[\]{}]/g, '\\$&')).join('.*')}$`, 'i').test(s);
 
 /** Whether the owner lets this session message that one. The owner and the director always may. */
 function mayMessage(from, to) {
   if (from.kind !== 'session') return true;
-  const rules = boardSettings()[to.project]?.allow ?? [[`${to.project}/*`, '*']];
-  return rules.some(([f, t]) => like(f, `${from.project}/${from.name}`) && like(t, to.name));
+  return rulesOf(to.project, boardSettings()[to.project])
+    .some(([f, t]) => like(f, `${from.project}/${from.name}`) && like(t, to.name));
 }
 
 /* --- who is here --------------------------------------------------------------- */
@@ -162,7 +166,7 @@ function fold(rows) {
   let t = null;
   for (const r of rows) {
     const doc = JSON.parse(r.doc);
-    if (r.kind === 'task') t = { id: r.id, project: r.project, title: doc.title, detail: doc.detail, commit: doc.commit, ref: r.ref, at: r.at, state: 'open', holder: null, seq: r.seq };
+    if (r.kind === 'task') t = { id: r.id, project: r.project, title: doc.title, detail: doc.detail, commit: doc.commit, ref: r.ref, planned: r.by_kind !== 'session' && !!r.ref, at: r.at, state: 'open', holder: null, seq: r.seq };
     if (!t) continue;
     if (r.kind === 'claim') Object.assign(t, { state: 'claimed', holder: { ...doc.holder, since: r.at } });
     if (r.kind === 'release' || r.kind === 'handoff') Object.assign(t, { state: 'open', holder: null });
@@ -197,8 +201,11 @@ function change(op, who, b) {
     if (t.state === 'done' || t.state === 'dropped') no(409, `it is ${t.state} already: add a new task for what is left`);
     if (op === 'claim') {
       const holder = b.holder;
+      if (t.planned && who.kind === 'session') no(403, 'this task is the director\'s or the owner\'s to give out: it is claimed for the session they choose, not by asking');
+      if (t.holder?.session === holder.session) return [];
+      // A planner gives its own task to another even while the one that had it runs.
+      if (t.planned && t.holder) return [put('claim', { holder, replaced: t.holder })];
       if (t.holder) {
-        if (t.holder.session === holder.session) return [];
         const gone = ended(t.holder.session, t.holder.machine);
         if (!gone) no(409, `${t.holder.name} has it, and is still running or cannot be asked`);
         if (b.takeover !== true) no(409, `${t.holder.name} had it and has ended: claim it with takeover to go on from there`);
@@ -240,21 +247,51 @@ function unread(who) {
     .filter((r) => (r.to_session ? r.to_session === who.session || (r.to_name === who.name && !running.has(r.to_session)) : mine.has(r.task)));
 }
 
-/** Messages for this machine that no session has read, for whoever may wake one. What was read on another is known there. */
-function waiting(project) {
-  const live = new Map(tasks(project).map((t) => [t.id, t.holder?.machine ?? homeOf(t.id)]));
-  return db().prepare(`SELECT e.* FROM board_entries e WHERE e.kind = 'message' AND (? IS NULL OR e.project = ?)
-    AND NOT EXISTS (SELECT 1 FROM board_reads r WHERE r.entry = e.id) ORDER BY e.at`).all(project, project).map(shown)
-    .filter((m) => (m.there ?? live.get(m.task)) === machine().id);
+/**
+ * Every message a session here has yet to be shown, by session, for whoever
+ * may wake one; and those on a task no one has. One to a session that ended
+ * is under the one now running by its name, or else its own, ended. What was
+ * read on another machine is known there.
+ */
+function allUnread(project, owns) {
+  const me = machine().id;
+  const live = new Map(people().map((p) => [p.session, p]));
+  const held = new Map(tasks(project).map((t) => [t.id, t]));
+  const sessions = new Map(), loose = new Map();
+  const by = db().prepare('SELECT session FROM board_reads WHERE entry = ?');
+  for (const r of db().prepare("SELECT * FROM board_entries WHERE kind = 'message' AND (? IS NULL OR project = ?) ORDER BY at, n").all(project, project)) {
+    const m = shown(r), t = held.get(r.task), read = by.all(r.id).map((x) => x.session);
+    let to = null;
+    if (r.to_session) {
+      if (m.there !== me) continue;
+      to = live.get(r.to_session) ?? [...live.values()].find((p) => p.machine === me && p.project === r.project && p.name === r.to_name)
+        ?? { session: r.to_session, name: r.to_name, project: r.project, ended: true };
+      if (to.ended && read.length) continue;
+    } else if (!t) continue;
+    else if (t.holder) {
+      if (t.holder.machine !== me || t.holder.session === r.session) continue;
+      to = live.get(t.holder.session) ?? { ...t.holder, project: r.project, ended: true };
+    } else {
+      if (homeOf(t.id) !== me || read.length) continue;
+      if (!loose.has(t.id)) loose.set(t.id, { task: t.id, title: t.title, project: t.project, ref: t.ref, entries: [] });
+      loose.get(t.id).entries.push(m);
+      continue;
+    }
+    if (read.includes(to.session)) continue;
+    if (!sessions.has(to.session)) sessions.set(to.session, { session: to.session, name: to.name, project: to.project, owner: owns(to.session) ? 'director' : 'owner', running: !to.ended, entries: [] });
+    sessions.get(to.session).entries.push(m);
+  }
+  return { sessions: [...sessions.values()], tasks: [...loose.values()] };
 }
 
 /* --- asked for ---------------------------------------------------------------------- */
 
 /**
  * Do one thing on the board for `who`. `remote(machine, op)` asks a synced
- * machine's tracker, for a task that is settled there.
+ * machine's tracker, for a task that is settled there; `owns(id)` says a
+ * session is the director's.
  */
-export async function board(op, who, b = {}, remote = null) {
+export async function board(op, who, b = {}, { remote = null, owns = () => false } = {}) {
   if (op === 'settings') return who.kind === 'owner' ? setBoard(b) : no(403, 'only the owner turns a board on or off, or says who may message whom');
   const project = who.kind === 'session' ? who.project : b.project ?? null;
   const on = (p) => (isOn(p) ? p : no(409, p ? `the board is off for ${p}` : 'project: which one'));
@@ -273,7 +310,7 @@ export async function board(op, who, b = {}, remote = null) {
   const add = (e) => inTx((d) => shown(write(d, who, e)));
 
   switch (op) {
-    case 'tasks': return { tasks: tasks(project && on(project), !!b.all), ...(who.kind === 'session' ? { unread: unread(who).length } : { waiting: waiting(project) }) };
+    case 'tasks': return { tasks: tasks(project && on(project), !!b.all), ...(who.kind === 'session' ? { unreadCount: unread(who).length } : { unread: allUnread(project, owns) }) };
     case 'task': {
       const { task } = about();
       return { task: taskOf(task), entries: db().prepare('SELECT * FROM board_entries WHERE task = ? ORDER BY at, n').all(task).map(shown) };
@@ -294,7 +331,7 @@ export async function board(op, who, b = {}, remote = null) {
         holder = { session: s.session, name: s.name, machine: s.machine };
       }
       await settle('claim', { task: b.task, takeover: b.takeover === true, holder });
-      return board('task', who, { task: b.task });
+      return board('task', who, { task: b.task }, { remote, owns });
     }
     case 'result': return add({ kind: 'result', ...about(), doc: { ...command(b, 20_000), commit: sha(b.commit), ran: b.ran === true } });
     case 'decide': {
@@ -309,7 +346,10 @@ export async function board(op, who, b = {}, remote = null) {
       const e = p ? { project: p.project, to: p, doc: { ...doc, there: p.machine } } : { ...about(), doc };
       return inTx((d) => {
         const had = ref && d.prepare("SELECT * FROM board_entries WHERE kind = 'message' AND project = ? AND ref = ?").get(e.project, ref);
-        return shown(had || write(d, who, { kind: 'message', ref, ...e }));
+        const m = had || write(d, who, { kind: 'message', ref, ...e });
+        // As /type answers: it is kept until its session next works, and is only typed by whoever wakes one.
+        const sent = !!d.prepare('SELECT 1 FROM board_reads WHERE entry = ?').get(m.id);
+        return { ...shown(m), sent, queued: !sent, held: null };
       });
     }
     case 'handoff': {
@@ -332,14 +372,18 @@ export async function board(op, who, b = {}, remote = null) {
       return shown(made);
     }
     case 'inbox': {
-      if (!me) return { waiting: waiting(project) };
+      if (!me) return { unread: allUnread(project && on(project), owns) };
       return { messages: unread(who).map(shown) };
     }
     // Apart from reading them, so a message whose reader died before showing it comes again.
     case 'read': {
       if (!me || !Array.isArray(b.ids)) no(400, 'ids: the messages shown');
-      await inTx((d) => { for (const id of b.ids.slice(0, 500)) d.prepare('INSERT OR IGNORE INTO board_reads (entry, session, at) VALUES (?,?,?)').run(String(id), who.session, Date.now()); });
-      return {};
+      const ids = new Set(b.ids);
+      return inTx((d) => {
+        const now = unread(who).filter((m) => ids.has(m.id));
+        for (const m of now) d.prepare('INSERT OR IGNORE INTO board_reads (entry, session, at) VALUES (?,?,?)').run(m.id, who.session, Date.now());
+        return { read: now.map((m) => ({ id: m.id, ref: m.ref, task: m.task })) };
+      });
     }
     case 'people': return { sessions: people().filter((p) => isOn(p.project) && p.session !== who.session && (who.kind !== 'session' || mayMessage(who, p))).map(({ cwd, ...p }) => p) };
     default: return no(404, `${String(op).slice(0, 40)}: not something the board does`);

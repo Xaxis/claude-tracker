@@ -169,6 +169,7 @@ export async function processes(pids) {
 }
 
 /** Every pane of a tmux server, by pane id. */
+const NO_SERVER = /no server running|error connecting to .*\((?:No such file or directory|Connection refused)\)/;
 async function panesOf(socket) {
   const out = new Map();
   let text;
@@ -178,7 +179,7 @@ async function panesOf(socket) {
   } catch (err) {
     // No server there, so no panes. Anything else - timed out, failed on a loaded box - has not said there are none:
     // taken as none, every session lost its pane at once.
-    if (/no server running|error connecting to .*\((?:No such file or directory|Connection refused)\)/.test(err.message)) return out;
+    if (NO_SERVER.test(err.message)) return out;
     throw err;
   }
   for (const line of text.split('\n')) {
@@ -591,7 +592,7 @@ export function resolveDir(dir, workDirs = []) {
   throw new Error(roots.length ? `no folder called ${dir} in ${[...new Set(roots.filter(isDir).map(tildeOf))].join(', ') || '~'}, or in ~` : `${tildeOf(inHome)} does not exist`);
 }
 
-export function startPanes({ onSessions = () => {}, onItems = () => {} } = {}) {
+export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst = () => {} } = {}) {
   const live = new Map();       // pid -> session as last seen
   const reads = new Map();      // session id -> { path, offset, partial, state }
   const launched = new Map();   // pane id -> { prompt, at }: to type once Claude is up there
@@ -791,6 +792,7 @@ export function startPanes({ onSessions = () => {}, onItems = () => {} } = {}) {
         const s = [...live.values()].find((x) => x.pane === pane);
         if (s?.controllable && s.status === 'idle') {
           launched.delete(pane);
+          onFirst(pane);
           check(s.sessionId).then((x) => type(x, l.prompt)).catch(() => {});
         } else if (Date.now() - l.at > 10 * 60_000) launched.delete(pane);
       }
@@ -902,7 +904,7 @@ export function startPanes({ onSessions = () => {}, onItems = () => {} } = {}) {
    * Start Claude in a new tmux session in `dir`, through a shell, so whatever
    * the shell sets up for `claude` applies. A prompt is typed once it is ready.
    */
-  async function launch({ dir, prompt, name: wanted = null, model = null, env = null, command = process.env.CLAUDE_TRACKER_LAUNCH || 'claude' }) {
+  async function launch({ dir, prompt, name: wanted = null, model = null, env = null, command = process.env.CLAUDE_TRACKER_LAUNCH || 'claude', tag = null, socket: on }) {
     // Typed into a shell: a model is a bare name, nothing else.
     if (model != null && !/^[A-Za-z0-9._[\]-]{1,64}$/.test(model)) throw new Error(`${model} is not a model name`);
     let typed = model ? `${command} --model ${model}` : command;
@@ -912,13 +914,15 @@ export function startPanes({ onSessions = () => {}, onItems = () => {} } = {}) {
     try { st = fs.statSync(full); } catch { throw new Error(`${dir} does not exist`); }
     if (!st.isDirectory()) throw new Error(`${dir} is not a directory`);
     // On the tmux server the sessions here already use.
-    const socket = [...live.values()].find((s) => s.pane)?.socket ?? null;
+    const socket = on !== undefined ? on : [...live.values()].find((s) => s.pane)?.socket ?? null;
     let names = new Set();
     try { names = new Set((await tmux(socket, ['list-sessions', '-F', '#{session_name}'])).split('\n')); } catch { /* no server yet */ }
     const base = String(wanted ?? path.basename(full)).replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 40) || 'claude';
     let name = base;
     for (let i = 2; names.has(name); i++) name = `${base}-${i}`;
-    const pane = (await tmux(socket, ['new-session', '-d', '-s', name, '-c', full, '-P', '-F', '#{pane_id}'])).trim();
+    const pane = (await tmux(socket, ['new-session', '-d', '-s', name, '-c', full, '-P', '-F', '#{pane_id}',
+      // Marked in the same breath, so one started just as the tracker stopped is known when it is back.
+      ...(tag ? [';', 'set-option', '-t', `=${name}:`, '@ct_start', tag] : [])])).trim();
     await sleep(300);
     await literal(socket, pane, typed);
     await tmux(socket, ['send-keys', '-t', pane, 'Enter']);
@@ -1003,6 +1007,20 @@ export function startPanes({ onSessions = () => {}, onItems = () => {} } = {}) {
     async act(op) {
       if (op.op === 'launch') return launch(op);
       if (op.op === 'close') return closeSession(op);
+      if (op.op === 'marked') {
+        let text = '';
+        try { text = await tmux(op.socket, ['list-panes', '-a', '-F', '#{pane_id}\t#{session_name}\t#{@ct_start}']); } catch (err) {
+          if (!NO_SERVER.test(err.message)) throw err;
+        }
+        const [pane, name] = text.split('\n').map((l) => l.split('\t')).find((l) => l[2] === op.tag) ?? [];
+        return pane ? { pane, tmux: name } : null;
+      }
+      // One started before the tracker was, taken up again as if this had made it.
+      if (op.op === 'adopt') {
+        made.set(op.pane, op.at);
+        if (op.prompt) launched.set(op.pane, { prompt: op.prompt, at: Date.now() });
+        return {};
+      }
       if (op.op === 'early') {
         const { text: raw, shell } = await earlyPane(op, op.keys ? parseKeys(op.keys) : null);
         const text = raw.replace(/[ \t]+$/gm, '').trimEnd();

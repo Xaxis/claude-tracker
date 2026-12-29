@@ -1,0 +1,913 @@
+{
+  "start with a ref": {
+    "key": "director",
+    "method": "POST",
+    "path": "/api/director/sessions",
+    "body": {
+      "cwd": "/home/you/work/my-app",
+      "name": "bea",
+      "prompt": "hello",
+      "ref": "task-7"
+    },
+    "status": 200,
+    "response": {
+      "id": "4db1578b-3478-4432-bdea-6836c911134d",
+      "tmux": "bea",
+      "cwd": "/home/you/work/my-app",
+      "ref": "task-7"
+    }
+  },
+  "start with the same ref, still running": {
+    "key": "director",
+    "method": "POST",
+    "path": "/api/director/sessions",
+    "body": {
+      "cwd": "/home/you/work/my-app",
+      "name": "bea",
+      "prompt": "hello",
+      "ref": "task-7"
+    },
+    "status": 200,
+    "response": {
+      "id": "4db1578b-3478-4432-bdea-6836c911134d",
+      "tmux": "bea",
+      "cwd": "/home/you/work/my-app",
+      "state": "idle",
+      "ref": "task-7",
+      "again": true
+    }
+  },
+  "start with the same ref, once it has ended": {
+    "key": "director",
+    "method": "POST",
+    "path": "/api/director/sessions",
+    "body": {
+      "cwd": "/home/you/work/my-app",
+      "name": "dot",
+      "ref": "task-9"
+    },
+    "status": 200,
+    "response": {
+      "id": "0fdb71a9-cdef-4dc1-a7d5-cad653783f8f",
+      "tmux": "dot",
+      "cwd": "/home/you/work/my-app",
+      "state": "ended",
+      "ref": "task-9",
+      "again": true
+    }
+  },
+  "settings: turn a project on": {
+    "key": "owner",
+    "method": "POST",
+    "path": "/api/director/board/settings",
+    "body": {
+      "project": "my-app",
+      "on": true,
+      "mayMessage": [
+        [
+          "my-app/*",
+          "*"
+        ],
+        [
+          "my-lib/lead",
+          "*"
+        ]
+      ]
+    },
+    "status": 200,
+    "response": {
+      "projects": {
+        "my-app": {
+          "on": true,
+          "mayMessage": [
+            [
+              "my-app/*",
+              "*"
+            ],
+            [
+              "my-lib/lead",
+              "*"
+            ]
+          ]
+        }
+      }
+    }
+  },
+  "settings: as they are": {
+    "key": "director",
+    "method": "GET",
+    "path": "/api/director/board/settings",
+    "status": 200,
+    "response": {
+      "projects": {
+        "my-app": {
+          "on": true,
+          "mayMessage": [
+            [
+              "my-app/*",
+              "*"
+            ],
+            [
+              "my-lib/lead",
+              "*"
+            ]
+          ]
+        }
+      }
+    }
+  },
+  "add": {
+    "key": "director",
+    "method": "POST",
+    "path": "/api/director/board/add",
+    "body": {
+      "project": "my-app",
+      "title": "Fix the sign-in page",
+      "detail": "The button does nothing on a phone.",
+      "commit": "a1b2c3d4e5f60718293a4b5c6d7e8f9001122334",
+      "ref": "task-7"
+    },
+    "status": 200,
+    "response": {
+      "id": "c320a6055d44:0e5cfea595fa33553a",
+      "at": 1798568249934,
+      "project": "my-app",
+      "task": "c320a6055d44:0e5cfea595fa33553a",
+      "kind": "task",
+      "by": {
+        "kind": "director",
+        "session": null,
+        "name": null,
+        "machine": "c320a6055d44"
+      },
+      "ref": "task-7",
+      "title": "Fix the sign-in page",
+      "detail": "The button does nothing on a phone.",
+      "commit": "a1b2c3d4e5f60718293a4b5c6d7e8f9001122334"
+    }
+  },
+  "add again with the same ref": {
+    "key": "director",
+    "method": "POST",
+    "path": "/api/director/board/add",
+    "body": {
+      "project": "my-app",
+      "title": "Fix the sign-in page",
+      "detail": "The button does nothing on a phone.",
+      "commit": "a1b2c3d4e5f60718293a4b5c6d7e8f9001122334",
+      "ref": "task-7"
+    },
+    "status": 200,
+    "response": {
+      "id": "c320a6055d44:0e5cfea595fa33553a",
+      "at": 1798568249934,
+      "project": "my-app",
+      "task": "c320a6055d44:0e5cfea595fa33553a",
+      "kind": "task",
+      "by": {
+        "kind": "director",
+        "session": null,
+        "name": null,
+        "machine": "c320a6055d44"
+      },
+      "ref": "task-7",
+      "title": "Fix the sign-in page",
+      "detail": "The button does nothing on a phone.",
+      "commit": "a1b2c3d4e5f60718293a4b5c6d7e8f9001122334"
+    }
+  },
+  "claim refused: a session asking for a planner's task": {
+    "key": "session",
+    "method": "POST",
+    "path": "/api/director/board/claim",
+    "body": {
+      "task": "c320a6055d44:0e5cfea595fa33553a"
+    },
+    "status": 403,
+    "response": {
+      "error": "this task is the director's or the owner's to give out: it is claimed for the session they choose, not by asking"
+    }
+  },
+  "claim": {
+    "key": "director",
+    "method": "POST",
+    "path": "/api/director/board/claim",
+    "body": {
+      "task": "c320a6055d44:0e5cfea595fa33553a",
+      "session": "4db1578b-3478-4432-bdea-6836c911134d"
+    },
+    "status": 200,
+    "response": {
+      "task": {
+        "id": "c320a6055d44:0e5cfea595fa33553a",
+        "project": "my-app",
+        "title": "Fix the sign-in page",
+        "detail": "The button does nothing on a phone.",
+        "commit": "a1b2c3d4e5f60718293a4b5c6d7e8f9001122334",
+        "ref": "task-7",
+        "planned": true,
+        "at": 1798568249934,
+        "state": "claimed",
+        "holder": {
+          "session": "4db1578b-3478-4432-bdea-6836c911134d",
+          "name": "fake",
+          "machine": "c320a6055d44",
+          "since": 1798568249944
+        },
+        "seq": 2,
+        "changed": 1798568249944
+      },
+      "entries": [
+        {
+          "id": "c320a6055d44:0e5cfea595fa33553a",
+          "at": 1798568249934,
+          "project": "my-app",
+          "task": "c320a6055d44:0e5cfea595fa33553a",
+          "kind": "task",
+          "by": {
+            "kind": "director",
+            "session": null,
+            "name": null,
+            "machine": "c320a6055d44"
+          },
+          "ref": "task-7",
+          "title": "Fix the sign-in page",
+          "detail": "The button does nothing on a phone.",
+          "commit": "a1b2c3d4e5f60718293a4b5c6d7e8f9001122334"
+        },
+        {
+          "id": "c320a6055d44:6782ddcea2f2a9d4b4",
+          "at": 1798568249944,
+          "project": "my-app",
+          "task": "c320a6055d44:0e5cfea595fa33553a",
+          "kind": "claim",
+          "by": {
+            "kind": "director",
+            "session": null,
+            "name": null,
+            "machine": "c320a6055d44"
+          },
+          "holder": {
+            "session": "4db1578b-3478-4432-bdea-6836c911134d",
+            "name": "fake",
+            "machine": "c320a6055d44"
+          }
+        }
+      ]
+    }
+  },
+  "claim for another while the first still runs": {
+    "key": "director",
+    "method": "POST",
+    "path": "/api/director/board/claim",
+    "body": {
+      "task": "c320a6055d44:0e5cfea595fa33553a",
+      "session": "6af6edaa-8b13-4a24-88ee-64fb25ac5cf2"
+    },
+    "status": 200,
+    "response": {
+      "task": {
+        "id": "c320a6055d44:0e5cfea595fa33553a",
+        "project": "my-app",
+        "title": "Fix the sign-in page",
+        "detail": "The button does nothing on a phone.",
+        "commit": "a1b2c3d4e5f60718293a4b5c6d7e8f9001122334",
+        "ref": "task-7",
+        "planned": true,
+        "at": 1798568249934,
+        "state": "claimed",
+        "holder": {
+          "session": "6af6edaa-8b13-4a24-88ee-64fb25ac5cf2",
+          "name": "fake",
+          "machine": "c320a6055d44",
+          "since": 1798568249947
+        },
+        "seq": 3,
+        "changed": 1798568249947
+      },
+      "entries": [
+        {
+          "id": "c320a6055d44:0e5cfea595fa33553a",
+          "at": 1798568249934,
+          "project": "my-app",
+          "task": "c320a6055d44:0e5cfea595fa33553a",
+          "kind": "task",
+          "by": {
+            "kind": "director",
+            "session": null,
+            "name": null,
+            "machine": "c320a6055d44"
+          },
+          "ref": "task-7",
+          "title": "Fix the sign-in page",
+          "detail": "The button does nothing on a phone.",
+          "commit": "a1b2c3d4e5f60718293a4b5c6d7e8f9001122334"
+        },
+        {
+          "id": "c320a6055d44:6782ddcea2f2a9d4b4",
+          "at": 1798568249944,
+          "project": "my-app",
+          "task": "c320a6055d44:0e5cfea595fa33553a",
+          "kind": "claim",
+          "by": {
+            "kind": "director",
+            "session": null,
+            "name": null,
+            "machine": "c320a6055d44"
+          },
+          "holder": {
+            "session": "4db1578b-3478-4432-bdea-6836c911134d",
+            "name": "fake",
+            "machine": "c320a6055d44"
+          }
+        },
+        {
+          "id": "c320a6055d44:6e3e3ad6bf4803cfe5",
+          "at": 1798568249947,
+          "project": "my-app",
+          "task": "c320a6055d44:0e5cfea595fa33553a",
+          "kind": "claim",
+          "by": {
+            "kind": "director",
+            "session": null,
+            "name": null,
+            "machine": "c320a6055d44"
+          },
+          "holder": {
+            "session": "6af6edaa-8b13-4a24-88ee-64fb25ac5cf2",
+            "name": "fake",
+            "machine": "c320a6055d44"
+          },
+          "replaced": {
+            "session": "4db1578b-3478-4432-bdea-6836c911134d",
+            "name": "fake",
+            "machine": "c320a6055d44",
+            "since": 1798568249944
+          }
+        }
+      ]
+    }
+  },
+  "claim refused: a task that has ended": {
+    "key": "director",
+    "method": "POST",
+    "path": "/api/director/board/claim",
+    "body": {
+      "task": "c320a6055d44:0e5cfea595fa33553a",
+      "session": "6af6edaa-8b13-4a24-88ee-64fb25ac5cf2"
+    },
+    "status": 409,
+    "response": {
+      "error": "it is done already: add a new task for what is left"
+    }
+  },
+  "say": {
+    "key": "director",
+    "method": "POST",
+    "path": "/api/director/board/say",
+    "body": {
+      "to": "4db1578b-3478-4432-bdea-6836c911134d",
+      "text": "Start with the phone layout",
+      "ref": "message-1"
+    },
+    "status": 200,
+    "response": {
+      "id": "c320a6055d44:ef887c86826e6ed687",
+      "at": 1798568249985,
+      "project": "my-app",
+      "task": null,
+      "kind": "message",
+      "by": {
+        "kind": "director",
+        "session": null,
+        "name": null,
+        "machine": "c320a6055d44"
+      },
+      "to": {
+        "session": "4db1578b-3478-4432-bdea-6836c911134d",
+        "name": "fake"
+      },
+      "ref": "message-1",
+      "text": "Start with the phone layout",
+      "there": "c320a6055d44",
+      "sent": false,
+      "queued": true,
+      "held": null
+    }
+  },
+  "inbox: what is unread": {
+    "key": "director",
+    "method": "POST",
+    "path": "/api/director/board/inbox",
+    "body": {
+      "project": "my-app"
+    },
+    "status": 200,
+    "response": {
+      "unread": {
+        "sessions": [
+          {
+            "session": "4db1578b-3478-4432-bdea-6836c911134d",
+            "name": "fake",
+            "project": "my-app",
+            "owner": "director",
+            "running": true,
+            "entries": [
+              {
+                "id": "c320a6055d44:ef887c86826e6ed687",
+                "at": 1798568249985,
+                "project": "my-app",
+                "task": null,
+                "kind": "message",
+                "by": {
+                  "kind": "director",
+                  "session": null,
+                  "name": null,
+                  "machine": "c320a6055d44"
+                },
+                "to": {
+                  "session": "4db1578b-3478-4432-bdea-6836c911134d",
+                  "name": "fake"
+                },
+                "ref": "message-1",
+                "text": "Start with the phone layout",
+                "there": "c320a6055d44"
+              }
+            ]
+          },
+          {
+            "session": "aaaaaaaa-1111-2222-3333-444444444444",
+            "name": "fake",
+            "project": "my-app",
+            "owner": "owner",
+            "running": true,
+            "entries": [
+              {
+                "id": "c320a6055d44:a6e25889af96a77373",
+                "at": 1798568249996,
+                "project": "my-app",
+                "task": "c320a6055d44:972998272d3299e0b0",
+                "kind": "message",
+                "by": {
+                  "kind": "director",
+                  "session": null,
+                  "name": null,
+                  "machine": "c320a6055d44"
+                },
+                "text": "The headings changed"
+              }
+            ]
+          }
+        ],
+        "tasks": [
+          {
+            "task": "c320a6055d44:8284edd39ec05a6190",
+            "title": "Add a sitemap",
+            "project": "my-app",
+            "ref": "task-21",
+            "entries": [
+              {
+                "id": "c320a6055d44:8ffb427ebf6b55589e",
+                "at": 1798568250000,
+                "project": "my-app",
+                "task": "c320a6055d44:8284edd39ec05a6190",
+                "kind": "message",
+                "by": {
+                  "kind": "director",
+                  "session": null,
+                  "name": null,
+                  "machine": "c320a6055d44"
+                },
+                "text": "Only public pages"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "event: board_read": {
+    "key": "director",
+    "method": "GET",
+    "path": "/api/director/events?after=<seq>",
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "seq": 11,
+          "at": 1798568250126,
+          "session": "4db1578b-3478-4432-bdea-6836c911134d",
+          "kind": "board_read",
+          "detail": {
+            "entries": [
+              {
+                "id": "c320a6055d44:ef887c86826e6ed687",
+                "ref": "message-1",
+                "task": null
+              }
+            ]
+          }
+        }
+      ],
+      "next": 11
+    }
+  },
+  "entries: a page": {
+    "key": "owner",
+    "method": "GET",
+    "path": "/api/director/board?limit=100",
+    "status": 200,
+    "response": {
+      "machine": "c320a6055d44",
+      "entries": [
+        {
+          "id": "c320a6055d44:0e5cfea595fa33553a",
+          "at": 1798568249934,
+          "project": "my-app",
+          "task": "c320a6055d44:0e5cfea595fa33553a",
+          "kind": "task",
+          "by": {
+            "kind": "director",
+            "session": null,
+            "name": null,
+            "machine": "c320a6055d44"
+          },
+          "ref": "task-7",
+          "title": "Fix the sign-in page",
+          "detail": "The button does nothing on a phone.",
+          "commit": "a1b2c3d4e5f60718293a4b5c6d7e8f9001122334"
+        },
+        {
+          "id": "c320a6055d44:6782ddcea2f2a9d4b4",
+          "at": 1798568249944,
+          "project": "my-app",
+          "task": "c320a6055d44:0e5cfea595fa33553a",
+          "kind": "claim",
+          "by": {
+            "kind": "director",
+            "session": null,
+            "name": null,
+            "machine": "c320a6055d44"
+          },
+          "holder": {
+            "session": "4db1578b-3478-4432-bdea-6836c911134d",
+            "name": "fake",
+            "machine": "c320a6055d44"
+          }
+        },
+        {
+          "id": "c320a6055d44:6e3e3ad6bf4803cfe5",
+          "at": 1798568249947,
+          "project": "my-app",
+          "task": "c320a6055d44:0e5cfea595fa33553a",
+          "kind": "claim",
+          "by": {
+            "kind": "director",
+            "session": null,
+            "name": null,
+            "machine": "c320a6055d44"
+          },
+          "holder": {
+            "session": "6af6edaa-8b13-4a24-88ee-64fb25ac5cf2",
+            "name": "fake",
+            "machine": "c320a6055d44"
+          },
+          "replaced": {
+            "session": "4db1578b-3478-4432-bdea-6836c911134d",
+            "name": "fake",
+            "machine": "c320a6055d44",
+            "since": 1798568249944
+          }
+        },
+        {
+          "id": "c320a6055d44:92cb86a3216aa1b615",
+          "at": 1798568249955,
+          "project": "my-app",
+          "task": "c320a6055d44:0e5cfea595fa33553a",
+          "kind": "result",
+          "by": {
+            "kind": "session",
+            "session": "6af6edaa-8b13-4a24-88ee-64fb25ac5cf2",
+            "name": "fake",
+            "machine": "c320a6055d44"
+          },
+          "cmd": "npm test",
+          "ok": false,
+          "output": "1 failed",
+          "commit": "a1b2c3d4e5f60718293a4b5c6d7e8f9001122334",
+          "ran": false
+        },
+        {
+          "id": "c320a6055d44:d44f8b3ea15d6a07a0",
+          "at": 1798568249958,
+          "project": "my-app",
+          "task": "c320a6055d44:0e5cfea595fa33553a",
+          "kind": "decision",
+          "by": {
+            "kind": "session",
+            "session": "6af6edaa-8b13-4a24-88ee-64fb25ac5cf2",
+            "name": "fake",
+            "machine": "c320a6055d44"
+          },
+          "text": "Keep the old button",
+          "why": "the new one is not ready"
+        },
+        {
+          "id": "c320a6055d44:e88cb1c13a40decf19",
+          "at": 1798568249962,
+          "project": "my-app",
+          "task": "c320a6055d44:0e5cfea595fa33553a",
+          "kind": "handoff",
+          "by": {
+            "kind": "session",
+            "session": "6af6edaa-8b13-4a24-88ee-64fb25ac5cf2",
+            "name": "fake",
+            "machine": "c320a6055d44"
+          },
+          "request": "Fix the sign-in page\n\nThe button does nothing on a phone.",
+          "commit": "a1b2c3d4e5f60718293a4b5c6d7e8f9001122334",
+          "commands": [
+            {
+              "cmd": "npm test",
+              "ok": false,
+              "output": "1 failed"
+            }
+          ],
+          "ruledOut": [
+            "the network: it answers"
+          ],
+          "open": [
+            "is Safari 15 meant to work?"
+          ],
+          "failed": true,
+          "log": {
+            "session": "6af6edaa-8b13-4a24-88ee-64fb25ac5cf2",
+            "machine": "c320a6055d44"
+          },
+          "diagnosis": {
+            "text": "the click never arrives",
+            "verified": false
+          }
+        },
+        {
+          "id": "c320a6055d44:5acad0b8f518e7f4f9",
+          "at": 1798568249966,
+          "project": "my-app",
+          "task": "c320a6055d44:0e5cfea595fa33553a",
+          "kind": "claim",
+          "by": {
+            "kind": "director",
+            "session": null,
+            "name": null,
+            "machine": "c320a6055d44"
+          },
+          "holder": {
+            "session": "4db1578b-3478-4432-bdea-6836c911134d",
+            "name": "fake",
+            "machine": "c320a6055d44"
+          }
+        },
+        {
+          "id": "c320a6055d44:8c4a9bfbf447aec863",
+          "at": 1798568249969,
+          "project": "my-app",
+          "task": "c320a6055d44:0e5cfea595fa33553a",
+          "kind": "release",
+          "by": {
+            "kind": "session",
+            "session": "4db1578b-3478-4432-bdea-6836c911134d",
+            "name": "fake",
+            "machine": "c320a6055d44"
+          },
+          "note": "out of time",
+          "commit": null,
+          "holder": {
+            "session": "4db1578b-3478-4432-bdea-6836c911134d",
+            "name": "fake",
+            "machine": "c320a6055d44",
+            "since": 1798568249966
+          }
+        },
+        {
+          "id": "c320a6055d44:1f83015271669081ae",
+          "at": 1798568249970,
+          "project": "my-app",
+          "task": "c320a6055d44:0e5cfea595fa33553a",
+          "kind": "claim",
+          "by": {
+            "kind": "owner",
+            "session": null,
+            "name": null,
+            "machine": "c320a6055d44"
+          },
+          "holder": {
+            "session": "4db1578b-3478-4432-bdea-6836c911134d",
+            "name": "fake",
+            "machine": "c320a6055d44"
+          }
+        },
+        {
+          "id": "c320a6055d44:fbad6a87a70cc723e0",
+          "at": 1798568249973,
+          "project": "my-app",
+          "task": "c320a6055d44:0e5cfea595fa33553a",
+          "kind": "done",
+          "by": {
+            "kind": "session",
+            "session": "4db1578b-3478-4432-bdea-6836c911134d",
+            "name": "fake",
+            "machine": "c320a6055d44"
+          },
+          "note": "it works on a phone",
+          "commit": "a1b2c3d4e5f60718293a4b5c6d7e8f9001122334",
+          "holder": {
+            "session": "4db1578b-3478-4432-bdea-6836c911134d",
+            "name": "fake",
+            "machine": "c320a6055d44",
+            "since": 1798568249970
+          }
+        },
+        {
+          "id": "c320a6055d44:625b98fe56da459c43",
+          "at": 1798568249976,
+          "project": "my-app",
+          "task": "c320a6055d44:625b98fe56da459c43",
+          "kind": "task",
+          "by": {
+            "kind": "session",
+            "session": "aaaaaaaa-1111-2222-3333-444444444444",
+            "name": "fake",
+            "machine": "c320a6055d44"
+          },
+          "title": "Tidy the tests",
+          "detail": null,
+          "commit": null
+        },
+        {
+          "id": "c320a6055d44:0d0927f7840e00b204",
+          "at": 1798568249977,
+          "project": "my-app",
+          "task": "c320a6055d44:625b98fe56da459c43",
+          "kind": "claim",
+          "by": {
+            "kind": "session",
+            "session": "4db1578b-3478-4432-bdea-6836c911134d",
+            "name": "fake",
+            "machine": "c320a6055d44"
+          },
+          "holder": {
+            "session": "4db1578b-3478-4432-bdea-6836c911134d",
+            "name": "fake",
+            "machine": "c320a6055d44"
+          }
+        },
+        {
+          "id": "c320a6055d44:cf913cce1db357c349",
+          "at": 1798568249981,
+          "project": "my-app",
+          "task": "c320a6055d44:625b98fe56da459c43",
+          "kind": "dropped",
+          "by": {
+            "kind": "session",
+            "session": "4db1578b-3478-4432-bdea-6836c911134d",
+            "name": "fake",
+            "machine": "c320a6055d44"
+          },
+          "note": "not worth it",
+          "commit": null,
+          "holder": {
+            "session": "4db1578b-3478-4432-bdea-6836c911134d",
+            "name": "fake",
+            "machine": "c320a6055d44",
+            "since": 1798568249977
+          }
+        },
+        {
+          "id": "c320a6055d44:ef887c86826e6ed687",
+          "at": 1798568249985,
+          "project": "my-app",
+          "task": null,
+          "kind": "message",
+          "by": {
+            "kind": "director",
+            "session": null,
+            "name": null,
+            "machine": "c320a6055d44"
+          },
+          "to": {
+            "session": "4db1578b-3478-4432-bdea-6836c911134d",
+            "name": "fake"
+          },
+          "ref": "message-1",
+          "text": "Start with the phone layout",
+          "there": "c320a6055d44"
+        },
+        {
+          "id": "c320a6055d44:972998272d3299e0b0",
+          "at": 1798568249986,
+          "project": "my-app",
+          "task": "c320a6055d44:972998272d3299e0b0",
+          "kind": "task",
+          "by": {
+            "kind": "director",
+            "session": null,
+            "name": null,
+            "machine": "c320a6055d44"
+          },
+          "ref": "task-20",
+          "title": "Update the docs",
+          "detail": null,
+          "commit": null
+        },
+        {
+          "id": "c320a6055d44:8284edd39ec05a6190",
+          "at": 1798568249987,
+          "project": "my-app",
+          "task": "c320a6055d44:8284edd39ec05a6190",
+          "kind": "task",
+          "by": {
+            "kind": "director",
+            "session": null,
+            "name": null,
+            "machine": "c320a6055d44"
+          },
+          "ref": "task-21",
+          "title": "Add a sitemap",
+          "detail": null,
+          "commit": null
+        },
+        {
+          "id": "c320a6055d44:c4003bc5474be2d2ef",
+          "at": 1798568249993,
+          "project": "my-app",
+          "task": "c320a6055d44:972998272d3299e0b0",
+          "kind": "claim",
+          "by": {
+            "kind": "director",
+            "session": null,
+            "name": null,
+            "machine": "c320a6055d44"
+          },
+          "holder": {
+            "session": "aaaaaaaa-1111-2222-3333-444444444444",
+            "name": "fake",
+            "machine": "c320a6055d44"
+          }
+        },
+        {
+          "id": "c320a6055d44:a6e25889af96a77373",
+          "at": 1798568249996,
+          "project": "my-app",
+          "task": "c320a6055d44:972998272d3299e0b0",
+          "kind": "message",
+          "by": {
+            "kind": "director",
+            "session": null,
+            "name": null,
+            "machine": "c320a6055d44"
+          },
+          "text": "The headings changed"
+        },
+        {
+          "id": "c320a6055d44:8ffb427ebf6b55589e",
+          "at": 1798568250000,
+          "project": "my-app",
+          "task": "c320a6055d44:8284edd39ec05a6190",
+          "kind": "message",
+          "by": {
+            "kind": "director",
+            "session": null,
+            "name": null,
+            "machine": "c320a6055d44"
+          },
+          "text": "Only public pages"
+        }
+      ],
+      "next": "1547eefe1afd.19"
+    }
+  },
+  "entries: none since": {
+    "key": "owner",
+    "method": "GET",
+    "path": "/api/director/board?after=1547eefe1afd.19",
+    "status": 200,
+    "response": {
+      "machine": "c320a6055d44",
+      "entries": [],
+      "next": "1547eefe1afd.19"
+    }
+  },
+  "refused: the project is off": {
+    "key": "director",
+    "method": "POST",
+    "path": "/api/director/board/add",
+    "body": {
+      "project": "my-app",
+      "title": "x"
+    },
+    "status": 409,
+    "response": {
+      "error": "the board is off for my-app"
+    }
+  }
+}

@@ -175,7 +175,7 @@ function connect(dir) {
 
 const USAGE = `claude-tracker board [<project>]          its tasks, and messages not yet read
 claude-tracker board on|off <project>     the owner's: let its sessions share work
-      --allow "<project>/<session> > <session>"   who may message whom, * for any; several with commas
+      --may-message "<project>/<session> > <session>"   who may message whom, * for any; several with commas
 claude-tracker board connect [<folder>]   give a project's sessions the tools and the hook
 claude-tracker board run <task> -- <command>   run it, and record what it printed on the task
 claude-tracker board <tool> '<json>'      any of: ${Object.keys(TOOLS).join(', ')}`;
@@ -190,9 +190,9 @@ export async function runBoard(argv) {
     if (cmd === 'on' || cmd === 'off') {
       if (inClaude() && process.env.BOARD_OWNER_ASKED !== '1') throw new Error('only the owner turns a board on or off. If they asked for this in this conversation: BOARD_OWNER_ASKED=1');
       if (!rest[0]) throw new Error(USAGE);
-      const i = rest.indexOf('--allow');
-      const allow = i > 0 ? String(rest[i + 1] ?? '').split(',').map((p) => p.split('>').map((x) => x.trim())) : undefined;
-      const { projects } = await ask('settings', { project: rest[0], on: cmd === 'on', allow }, { session: null });
+      const i = rest.indexOf('--may-message');
+      const mayMessage = i > 0 ? String(rest[i + 1] ?? '').split(',').map((p) => p.split('>').map((x) => x.trim())) : undefined;
+      const { projects } = await ask('settings', { project: rest[0], on: cmd === 'on', mayMessage }, { session: null });
       return console.log(`on for: ${Object.keys(projects).join(', ') || 'no project'}`);
     }
     if (cmd === 'run') {
@@ -215,8 +215,8 @@ export async function runBoard(argv) {
     const r = await ask('tasks', cmd ? { project: cmd } : {});
     if (!r.tasks.length) console.log('No open tasks.');
     for (const t of r.tasks) console.log(`${t.state === 'claimed' ? `${t.holder.name} has` : 'open'}  ${t.project}  ${t.title}\n      ${t.id}`);
-    for (const m of r.waiting ?? []) console.log(`not read yet: ${from(m)} to ${m.to?.name ?? `task ${m.task}`}, ${new Date(m.at).toLocaleString('sv')}`);
-    if (r.unread) console.log(`${r.unread} unread for you: claude-tracker board inbox`);
+    for (const g of [...r.unread?.sessions ?? [], ...r.unread?.tasks ?? []]) console.log(`${g.entries.length} not read yet: ${g.name ?? `on the open task ${g.title}`}${g.running === false ? ', which has ended' : ''}`);
+    if (r.unreadCount) console.log(`${r.unreadCount} unread for you: claude-tracker board inbox`);
   } catch (err) { console.error(`✗ ${err.message}`); process.exitCode ||= 1; }
   return undefined;
 }

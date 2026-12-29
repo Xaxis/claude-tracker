@@ -149,13 +149,13 @@ test('sessions on two machines race for one task, and still one has it', { timeo
 test('a message waits until it has been shown, once, and says it approves nothing', { timeout: 90_000 }, async () => {
   await ann.ok('say', { to: 'bob', text: 'the login test is flaky' });
   const hook = (id, who) => a.under(id, who, 'app', ['board', 'hook'], JSON.stringify({ session_id: id, hook_event_name: 'UserPromptSubmit' }));
-  assert.deepEqual((await a.api('POST', '/inbox', { project: 'app' })).body.waiting.map((m) => [m.by.name, m.to.name, m.text]), [['ann', 'bob', 'the login test is flaky']], 'the owner sees it is unread');
+  assert.deepEqual((await a.api('POST', '/inbox', { project: 'app' })).body.unread.sessions.map((g) => [g.session, g.owner, g.entries[0].by.name, g.entries[0].text]), [['bob-1', 'owner', 'ann', 'the login test is flaky']], 'the owner sees it is unread');
   const said = JSON.parse((await hook('bob-1', 'bob')).out).hookSpecificOutput;
   assert.equal(said.hookEventName, 'UserPromptSubmit');
   assert.match(said.additionalContext, /not permission[\s\S]*From ann[\s\S]*the login test is flaky/);
   assert.equal((await hook('bob-1', 'bob')).out, '');
   assert.equal((await bob.call('inbox')).text, 'Nothing unread.');
-  assert.deepEqual((await a.api('POST', '/inbox', { project: 'app' })).body.waiting, []);
+  assert.deepEqual((await a.api('POST', '/inbox', { project: 'app' })).body.unread, { sessions: [], tasks: [] });
   // To a session on the other machine, and to one that ends before it reads it.
   await ann.ok('say', { to: 'cat', text: 'over there' });
   await until('it to cross', async () => /over there/.test((await cat.call('inbox')).text));
@@ -176,7 +176,7 @@ test('the owner says who may message whom, across projects too', { timeout: 60_0
   assert.equal(a.cli('board', 'on', 'lib').status, 0);
   const lib = await a.session('lib-1', 'libby', 'lib');
   await ann.no('say', { to: 'libby', text: 'x' }, /has not let app sessions message libby/);
-  assert.equal(a.cli('board', 'on', 'lib', '--allow', 'app/ann > *').status, 0);
+  assert.equal(a.cli('board', 'on', 'lib', '--may-message', 'app/ann > *').status, 0);
   await ann.ok('say', { to: 'lib/libby', text: 'your types moved' });
   assert.match((await lib.call('inbox')).text, /your types moved/);
   await dan.no('say', { to: 'libby', text: 'x' }, /has not let/);
