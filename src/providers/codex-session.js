@@ -81,6 +81,10 @@ let scanned = { at: 0, procs: [] };
 const envs = new Map();      // pid and start -> the variables read once from it
 const SCAN_MS = 3000;
 
+/** Whether a Codex home is one read here (codex.js, homes): another's session, as a test's own, is not this tracker's to list or type into. */
+const ours = (dir) => (!!process.env.CODEX_HOME && dir === path.resolve(process.env.CODEX_HOME))
+  || (path.dirname(dir) === path.resolve(home()) && /^\.codex(?:-[\w.-]+)?$/.test(path.basename(dir)));
+
 function running(isSession, fresh = false) {
   // Listing every process each second is too often, and on a Mac so is asking lsof what each holds.
   if (fresh || Date.now() - scanned.at > SCAN_MS) {
@@ -106,10 +110,11 @@ function running(isSession, fresh = false) {
     const key = `${p.pid} ${p.startMs}`;
     if (!envs.has(key)) {
       if (envs.size > 200) envs.clear();
-      const { TMUX_PANE, CODEX_HOME } = p.env();
-      envs.set(key, { pane: /^%\d+$/.test(TMUX_PANE ?? '') ? TMUX_PANE : null, dir: path.resolve(CODEX_HOME || path.join(home(), '.codex')) });
+      const { TMUX_PANE, CODEX_HOME, HOME } = p.env();
+      envs.set(key, { pane: /^%\d+$/.test(TMUX_PANE ?? '') ? TMUX_PANE : null, dir: path.resolve(CODEX_HOME || path.join(HOME || home(), '.codex')) });
     }
     const { pane, dir } = envs.get(key);
+    if (!ours(dir)) continue;
     const turn = t.file ? turnOf(t.file) : { open: false, at: null };
     out.set(p.pid, {
       sessionId: t.id, pid: p.pid, cwd: t.meta?.cwd ?? p.cwd(), name: null, profile: null,

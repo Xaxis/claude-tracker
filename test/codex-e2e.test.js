@@ -187,6 +187,16 @@ test('one begun by hand that asks: its question, its choices, and what is typed 
   const { id } = await until('it listed', async () => (await ok('owner', 'GET', '/sessions')).sessions.find((s) => s.tmux === 'byhand'));
   const f = path.join(home, 'asked');
   await until('its box', () => /› Ask Codex/.test(tmux('capture-pane', '-p', '-t', 'byhand').stdout));
+  // One with a home of its own, as another's test starts, is not this tracker's: nobody here may type into it.
+  const other = path.join(root, 'other-codex');
+  fs.mkdirSync(other);
+  for (const f of ['config.toml', 'auth.json']) fs.copyFileSync(path.join(ch, f), path.join(other, f));
+  tmux('new-session', '-d', '-s', 'stranger', '-x', '120', '-y', '40', '-c', work('byhand'), 'sh');
+  tmux('send-keys', '-t', 'stranger', `CODEX_HOME='${other}' codex --no-daemon`, 'Enter');
+  await until("the other's box", () => /› Ask Codex/.test(tmux('capture-pane', '-p', '-t', 'stranger').stdout));
+  await until('its thread begun', () => fs.readdirSync(other, { recursive: true }).some((f) => /rollout-|\.lock$/.test(f)));
+  await new Promise((r) => setTimeout(r, 4000));   // longer than a look at what runs is kept
+  assert.deepEqual((await ok('owner', 'GET', '/sessions')).sessions.filter((x) => x.tmux === 'stranger'), []);
   await ok('owner', 'POST', `/sessions/${id}/type`, { text: `ASK touch '${f}'` });
   const w = await until('it to wait', async () => { const s = await ok('owner', 'GET', `/sessions/${id}`); return s.state === 'waiting' && s.waiting?.choices?.length && s; });
   assert.equal(w.waiting.title, 'Would you like to run the following command?');

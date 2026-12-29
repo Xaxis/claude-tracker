@@ -114,8 +114,8 @@ let hub, peer;
 
 test.before(async () => {
   slack = await fakeSlack();
-  hub = machine('hub', 27971);
-  peer = machine('peer', 27972);
+  hub = machine('hub', 27973);
+  peer = machine('peer', 27974);
 });
 test.after(async () => {
   await Promise.all([hub, peer].map((m) => m?.stop()));
