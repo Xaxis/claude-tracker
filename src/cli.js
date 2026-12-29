@@ -17,6 +17,7 @@ import { importMark, remoteMachines } from './replica.js';
 import { DATA_DIR, DB_PATH } from './paths.js';
 import { tokenIn } from './screen.js';
 import { ingestAgents, isAgentPath, repriceAgents, agentsChanged, agentOverview, agentLive, agentModels, agentSessions, setAgentLabel } from './agents.js';
+import { isTracker } from './names.js';
 
 const C = {
   reset: '\x1b[0m', dim: '\x1b[2m', bold: '\x1b[1m',
@@ -921,7 +922,7 @@ async function localTracker(port) {
   try {
     const r = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(1500) });
     const h = await r.json();
-    return h?.app === 'claude-tracker' ? h : null;
+    return isTracker(h) ? h : null;
   } catch { return null; }
 }
 

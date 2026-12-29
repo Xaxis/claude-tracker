@@ -5,6 +5,7 @@
 // holds for this session - the server's own numbers, not an estimate. This
 // records them for the tracker and prints a compact summary. It must never
 // break the status line, so every failure is swallowed.
+import '../src/names.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

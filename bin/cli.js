@@ -7,5 +7,6 @@ process.emit = function (name, data, ...rest) {
   return _emit.call(process, name, data, ...rest);
 };
 
+await import('../src/names.js');   // first: it reads the settings given under the new name
 const { runCli } = await import('../src/cli.js');
 await runCli(process.argv.slice(2));

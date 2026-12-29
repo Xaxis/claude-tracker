@@ -25,6 +25,7 @@ import { useLinks, onPanel, panelOf, ask, onBoxControl } from './fleet.js';
 import { checkLending, setLending } from './lending.js';
 import { setPlanPrice } from './plans.js';
 import { previewCleanup, runCleanup, onCleanupChange } from './cleanup.js';
+import { isTracker } from './names.js';
 
 const WEB_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web');
 
@@ -247,7 +248,7 @@ function handleEvents(req, res) {
 async function probe(port, timeout = 800) {
   try {
     const r = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(timeout) });
-    return (await r.json())?.app === 'claude-tracker' ? 'tracker' : 'other';
+    return isTracker(await r.json()) ? 'tracker' : 'other';
   } catch (err) {
     return err?.cause?.code === 'ECONNREFUSED' || err?.name === 'TypeError' ? 'free' : 'other';
   }

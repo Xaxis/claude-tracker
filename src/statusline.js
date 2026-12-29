@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { discoverProfiles, REPO_DIR, nodeBinary } from './paths.js';
+import { APPS } from './names.js';
 
 /**
  * Installing the status line into each Claude profile.
@@ -13,7 +14,7 @@ import { discoverProfiles, REPO_DIR, nodeBinary } from './paths.js';
  * asked to.
  */
 const SCRIPT = path.join(REPO_DIR, 'bin', 'statusline.js');
-const isOurs = (sl) => typeof sl?.command === 'string' && sl.command.includes('statusline.js') && sl.command.includes('claude-tracker');
+const isOurs = (sl) => typeof sl?.command === 'string' && sl.command.includes('statusline.js') && APPS.some((n) => sl.command.includes(n));
 
 export function statusLineCommand() {
   return `${nodeBinary()} "${SCRIPT}"`;

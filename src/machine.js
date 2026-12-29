@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { boxState, poolConfig } from './box.js';
+import { CORES, otherName } from './names.js';
 
 /**
  * What is using this machine right now - its cores, memory and GPU - by project,
@@ -206,7 +207,7 @@ function fixedOf(p, args) {
     const claude = p.comm === 'claude' || path.basename(argv[0] ?? '') === 'claude' || /\/claude\/versions\/[^/]+$/.test(p.exe ?? '');
     let cwd = null;
     if (claude) cwd = /^n(.+)$/m.exec(run('lsof', ['-a', '-p', String(p.pid), '-d', 'cwd', '-Fn']) ?? '')?.[1] ?? null;
-    const tracker = argv.slice(1, 3).some((a) => /(?:^|\/)claude-tracker(?:\/bin\/cli\.js)?$/.test(a));
+    const tracker = argv.slice(1, 3).some((a) => /(?:^|\/)(?:claude|overlook)-tracker(?:\/bin\/cli\.js)?$/.test(a));
     f = { cg: '', sessionId: null, pwd: null, cwd, claude, tracker, exe: p.exe, cmd: argv.join(' ').slice(0, 300), label: procLabel(p.comm, argv) };
     fixed.set(key, f);
     return f;
@@ -225,7 +226,7 @@ function fixedOf(p, args) {
   const claude = p.comm === 'claude';
   let cwd = null;
   if (claude) { try { cwd = fs.readlinkSync(`${PROC()}/${p.pid}/cwd`); } catch {} }
-  const tracker = argv.slice(1, 3).some((a) => /(?:^|\/)claude-tracker(?:\/bin\/cli\.js)?$/.test(a));
+  const tracker = argv.slice(1, 3).some((a) => /(?:^|\/)(?:claude|overlook)-tracker(?:\/bin\/cli\.js)?$/.test(a));
   f = { cg, sessionId, pwd, cwd, claude, tracker, cmd: argv.join(' ').slice(0, 300), label: procLabel(p.comm, argv) };
   fixed.set(key, f);
   return f;
@@ -532,7 +533,7 @@ export function sample(sessions = [], now = Date.now()) {
       o = { kind: 'session', s: { sessionId: `pid:${pid}`, pid, cwd: f.cwd, project: projectOf(f.cwd), temp: inThrowaway(f.cwd),
         name: / /.test(f.cmd) ? f.cmd.replace(/^\S*\//, '').slice(0, 60) : null } };
     }
-    else if (f.tracker || /\/claude-tracker\.service$/.test(f.cg)) o = { kind: 'tracker' };
+    else if (f.tracker || /\/(?:claude|overlook)-tracker\.service$/.test(f.cg)) o = { kind: 'tracker' };
     else if (depth < 64 && p.ppid > 1 && procs.has(p.ppid)) {
       // A child is its parent's only when the parent is someone's: systemd and the terminal are no one's.
       const up = ownerOf(p.ppid, depth + 1);
@@ -728,7 +729,7 @@ export function machineView({ step = 15e3, nameOf = () => null, placeName = (_id
   const project = (name) => {
     let p = projects.get(name);
     if (!p) {
-      const tier = prio.ranks[name] ?? 'normal';
+      const tier = prio.ranks[name] ?? prio.ranks[otherName(name)] ?? 'normal';
       p = { name, label: labelOf(name), tier, ranked: name in prio.ranks, temp: false, weight: WEIGHTS[tier],
         cores: 0, mem: 0, procs: 0, sessions: [], jobs: [], waits: [], leftovers: [],
         pool: { held: 0, waiting: 0, share: tier === 'high' ? cfg.borrow ?? null : cfg.per_project ?? null } };
@@ -814,7 +815,7 @@ function placeOf(cwd) {
 /** heavy, where it is installed: BOX_HEAVY_BIN, then on PATH, then claude-core's place. */
 export function heavyBin() {
   const cands = [process.env.BOX_HEAVY_BIN, ...String(process.env.PATH ?? '').split(':').map((d) => d && path.join(d, 'heavy')),
-    path.join(HOME, '.claude', 'claude-core', 'bin', 'heavy')].filter(Boolean);
+    ...CORES.map((c) => path.join(HOME, '.claude', c, 'bin', 'heavy'))].filter(Boolean);
   for (const c of cands) { try { fs.accessSync(c, fs.constants.X_OK); return c; } catch { /* next */ } }
   return null;
 }

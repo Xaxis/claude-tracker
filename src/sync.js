@@ -9,6 +9,7 @@ import { DATA_DIR, ensureDataDir } from './paths.js';
 import {
   machine, TABLES, tableEnds, exportBatch, importBatch, welcome, saveState, listPeers, peerStatus,
 } from './replica.js';
+import { APPS } from './names.js';
 
 /**
  * Syncing with trackers on other machines.
@@ -268,6 +269,8 @@ export const REMOTE_COMMANDS = [
   'claude-tracker sync serve',
   `"$SHELL" -lc 'exec claude-tracker sync serve'`,
   `sh -lc 'exec claude-tracker sync serve'`,
+  // A machine that knows it only by its name to come.
+  `"$SHELL" -lc 'exec overlook-tracker sync serve'`,
 ];
 
 // BatchMode means ssh can never stop to ask anything - so it also cannot ask
@@ -438,13 +441,14 @@ export function startSync({ serial, onRows, localState, onControl, localPanel = 
   return {
     /** An HTTP upgrade from `sync serve` on this machine. */
     accept(req, socket, head, token) {
-      const given = Buffer.from(String(req.headers['x-claude-tracker-token'] ?? ''));
+      const given = Buffer.from(String(req.headers['x-claude-tracker-token'] ?? req.headers['x-overlook-tracker-token'] ?? ''));
+      const protocol = String(req.headers.upgrade ?? '').toLowerCase();
       const ok = given.length === token.length && crypto.timingSafeEqual(given, Buffer.from(token));
-      if (req.url !== '/sync' || String(req.headers.upgrade ?? '').toLowerCase() !== 'claude-tracker-sync' || !ok) {
+      if (req.url !== '/sync' || !APPS.includes(protocol.replace(/-sync$/, '')) || !protocol.endsWith('-sync') || !ok) {
         socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
         return;
       }
-      socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: claude-tracker-sync\r\nConnection: Upgrade\r\n\r\n');
+      socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: ${protocol}\r\nConnection: Upgrade\r\n\r\n`);
       if (head?.length) socket.unshift(head);
       socket.setNoDelay(true);
       socket.setTimeout(0);

@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
 import { DATA_DIR, HOME, discoverProfiles } from './paths.js';
 import { gitTop, encodedProject, SYSTEM_PATH } from './machine.js';
+import { CORES } from './names.js';
 
 /**
  * Who is filling the disks, and who leaves things behind.
@@ -525,7 +526,7 @@ const GROWS_ONLY = [
 ];
 
 // The owner's cleanup tools, where this machine has them.
-const coreTool = (name) => { const p = path.join(HOME, '.claude', 'claude-core', 'bin', name); return exists(p) ? p : null; };
+const coreTool = (name) => CORES.map((c) => path.join(HOME, '.claude', c, 'bin', name)).find((p) => exists(p)) ?? null;
 // Looked up, not run: the view is drawn every few seconds, and `npm --version` blocked the
 // whole server for a third of a second each time on a busy machine.
 const onPath = (name) => SYSTEM_PATH().split(path.delimiter).some((d) => {
