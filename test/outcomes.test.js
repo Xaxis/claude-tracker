@@ -153,6 +153,20 @@ test('a commit in a transcript that git does not have is not in the outcome, and
   assert.deepEqual(o.fixes, ['box:a1']);
 });
 
+test('work in several repositories is named for the one with most of it, and landed when that did', async () => {
+  const main = repo('most-of-it'), side = repo('a-little');
+  main.commit(60, 'The larger part begins');
+  const sha = main.commit(61, 'The larger part ends');
+  side.commit(62, 'The smaller part, made last');
+  put(fileOf('s-two'), ask(59, 'two', 'change both', main.dir), uses(60, 'Bash', { command: 'git commit -m "The larger part begins"' }, main.dir), result(60),
+    uses(61, 'Bash', { command: 'git commit -m "The larger part ends"' }, main.dir), result(61), uses(62, 'Bash', { command: 'git commit -m "The smaller part, made last"' }, side.dir), result(62));
+  const seen = async () => { await read([main.dir, side.dir]); const o = byRef().two; return [o.repo, o.commits.length, o.state, o.landedAt, o.landedSha]; };
+  side.land(63);
+  assert.deepEqual(await seen(), ['me/most-of-it', 3, 'partly-landed', null, null], 'the other\'s landing is not this one\'s');
+  main.land(64);
+  assert.deepEqual(await seen(), ['me/most-of-it', 3, 'landed', at(64), sha]);
+});
+
 test('a new repository\'s first push is a landing', async () => {
   const dir = path.join(root, 'fresh');
   fs.mkdirSync(dir);

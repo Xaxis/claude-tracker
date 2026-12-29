@@ -474,17 +474,21 @@ export function pass(input, now = Date.now()) {
         account: r.email ?? r.acct ?? null, machine: m, startedAt: r.first, endedAt: r.last, cost: Math.round(r.cost * 1e4) / 1e4 };
     });
     const land = mine.map((c) => landed.get(c.sha) ?? bySame.get(`${c.repo}|${c.same}`) ?? byTime.get(timeKey(c.repo, c.same)) ?? firstPush(c));
-    const last = land.filter(Boolean).sort((x, y) => y.at - x.at)[0] ?? null;
+    // Work in several repositories is named for the one it made most commits in, and landed when that did:
+    // a repository beside another's commit would never be found live.
+    const per = new Map();
+    for (const c of mine) per.set(c.repo, (per.get(c.repo) ?? 0) + 1);
+    const top = mine.length ? [...per].sort((x, y) => x[1] - y[1]).pop()[0] : gitTop(a.cwd);
+    const last = land.filter((l, i) => l && mine[i].repo === top).sort((x, y) => x.at - y.at).pop() ?? null;   // of one push, the newest commit
     const seen = Math.max(a.at, ...roles.map((r) => r.endedAt));
     const open = to === Number.MAX_SAFE_INTEGER && now - seen < OPEN_MS;
-    const top = mine.length ? mine[mine.length - 1].repo : gitTop(a.cwd);
     const fixes = [...new Set(mine.flatMap((c) => undoes.get(c.sha)).map(askOf).filter((x) => x && x !== a.id))];
     save({
       id: `${m}:${a.id}`, machine: m, title: a.title, repo: top ? remote(top) : null, project: top ? projectOf(top) : null, folder: top ? path.basename(top) : null,
       askedAt: a.at, askedBy: a.by, askRef: a.id, roles: roles.slice(-MOST.roles), commits: mine.slice(-MOST.commits).map((c) => ({ sha: c.sha, at: c.at, session: c.session })),
       tries: null, checks: get.checks.all(a.id).reverse().map((c) => ({ cmd: c.cmd, ok: c.ok === null ? null : !!c.ok, at: c.at })), review: null,
       landedAt: last?.at ?? null, landedSha: last?.sha ?? null, fixes: fixes.slice(-MOST.fixes).map((x) => `${m}:${x}`),
-      state: last ? (land.every(Boolean) ? 'landed' : 'partly-landed') : mine.length ? 'committed' : open ? 'open' : 'ended',
+      state: land.some(Boolean) ? (land.every(Boolean) ? 'landed' : 'partly-landed') : mine.length ? 'committed' : open ? 'open' : 'ended',
     });
     count.outcomes++; count.commits += mine.length;
     if (mine.length) count.linked++;
