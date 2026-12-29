@@ -94,6 +94,7 @@ Run it from any directory once linked:
 | `claude-tracker accounts` | list accounts and their UUIDs |
 | `claude-tracker label a1b2c3d4 "work"` | name an account by UUID prefix |
 | `claude-tracker statusline install` | exact limit numbers, from each profile's status line |
+| `claude-tracker update [on\|off]` | whether this machine updates itself, and how the last update went |
 | `claude-tracker service install` | keep it running in the background from login (macOS, Linux) |
 | `claude-tracker sync add me@devbox` | sync with the tracker on another machine, over ssh |
 | `claude-tracker sync` | which machines it syncs with, and how that is going |
@@ -848,9 +849,39 @@ syncs, so both dashboards show every session's detail. A machine on an older
 tracker sends none; its calls are synced all the same, so its sessions' context
 and re-written caches are worked out from them here, and only its subagents and
 GPU waits are missing. Each tracker also sends which commit it runs, and a
-machine on an older or newer one is named at the top of both dashboards and in
-`claude-tracker sync`, with what updates it: `git pull` in its claude-tracker
-checkout, then `claude-tracker service install`.
+machine on an older one is named at the top of both dashboards and in
+`claude-tracker sync`, with whether it updates itself or what keeps it from it.
+
+### Staying up to date
+
+```sh
+claude-tracker update          # is it on, and how did the last one go
+claude-tracker update on|off   # on this machine
+```
+
+The login service can keep its own checkout up to date, and claude-core's where
+that is installed. Every ten minutes, or sooner when a synced machine runs a
+newer tracker, it fetches the origin's main branch and fast-forwards to it. It
+is on by itself only where claude-core is installed; elsewhere, since it runs
+new code unasked, only once you turn it on.
+
+- **It leaves alone** a checkout with changes, untracked files or commits of
+  its own, one not on main, a worktree, and one a Claude Code session is
+  working in. One pushed from in the last two weeks, or with worktrees, is where
+  the code is worked on, and moves only by hand.
+- **A new tracker has to answer.** The version being replaced starts it through
+  launchd or systemd and watches: if it has not answered for 20 seconds on end
+  within some five minutes, the checkout goes back and the old version runs
+  again. claude-core's `install.sh` is run and its guard has to refuse one
+  command and allow another, or it goes back too.
+- **A version that failed is not tried again;** the next one is.
+- It waits for a cleanup, a write or a message being typed into a session to
+  finish. An origin that cannot be reached is tried again later, and said after
+  a day.
+
+A machine that loses power between the two can be left on a version that does
+not start: `git reset --keep ORIG_HEAD` in its checkout takes it back. A change
+to the login service itself still needs `claude-tracker service install`.
 
 ### Other coding agents: Codex, Gemini CLI and the rest
 
@@ -1277,6 +1308,8 @@ depend on your own usage history.
 | `src/live.js` | turns status-line snapshots into exact readings |
 | `src/notify.js` | deduplicated desktop notifications |
 | `src/service.js` | the login service: launchd or systemd |
+| `src/update.js` | whether a checkout may be updated, claude-core's update, and what is said of either |
+| `src/update-run.js` | one update of the tracker, run by the version it replaces: move, restart, watch, go back |
 | `src/replica.js` | what syncing copies between machines, and how it merges |
 | `src/sync.js` | the sync connection: ssh, the relay, the protocol |
 | `src/failover.js` | which account a profile switches to when its own runs low, and when |

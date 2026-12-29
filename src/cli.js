@@ -6,7 +6,7 @@ import {
   listAccounts, accountLabel, resolveAccountEmails, setLabel, attributeEvents,
 } from './accounts.js';
 import { calibrateAll, verifyWindowModel } from './calibrate.js';
-import { overview, modelBreakdown, liveSessions, inUse, boxes, versionOf, machineOnce, landingOnce, storagePanel, surveyNow } from './api.js';
+import { overview, modelBreakdown, liveSessions, inUse, boxes, versionNotes, machineOnce, landingOnce, storagePanel, surveyNow } from './api.js';
 import { setPriority, runNext, priorities, TIERS } from './machine.js';
 import { setPlanPrice } from './plans.js';
 import { cacheSummary } from './context.js';
@@ -50,12 +50,6 @@ function agentList(agents) {
   return [...n].map(([name, k]) => (k > 1 ? `${name} ×${k}` : name)).join(', ');
 }
 
-/** What fixes a synced machine running a different tracker, or null when it runs the same. */
-function skewNote(name, version) {
-  if (version === 'older') return `${name} runs an older claude-tracker, so it shows no session detail. On ${name}: git pull in its claude-tracker checkout, then claude-tracker service install`;
-  if (version === 'newer') return `${name} runs a newer claude-tracker than this machine. Here: git pull in the claude-tracker checkout, then claude-tracker service install`;
-  return null;
-}
 const ctxColor = (n) => (n >= 600e3 ? c.red : n >= 400e3 ? c.yellow : '');
 const waitColor = (ms) => (ms >= 5 * 60e3 ? c.red : c.yellow);
 
@@ -246,10 +240,7 @@ function cmdSessions() {
   const live = liveSessions(now);
   const carried = live.reduce((a, s) => a + (s.context?.tokens ?? 0), 0);
   console.log(`\n${c.bold}Running now${c.reset} ${c.dim}· ${live.length} session${live.length === 1 ? '' : 's'}${carried ? ` · ${tokens(carried)} context a turn in all` : ''}${c.reset}\n`);
-  for (const m of remoteMachines(now)) {
-    const note = skewNote(m.name, versionOf(m.build));
-    if (note) console.log(`  ${c.yellow}!${c.reset} ${note}\n`);
-  }
+  for (const note of versionNotes(remoteMachines(now))) console.log(`  ${c.yellow}!${c.reset} ${note}\n`);
   const others = agentLive(now);
   if (!live.length && !others.length) console.log(`  ${c.dim}no sessions running${c.reset}`);
   for (const s of others) agentSessionLine(s);
@@ -471,6 +462,21 @@ async function cmdService(action, flags) {
     const s = serviceStatus();
     console.log(s.installed ? `installed · ${s.state ?? 'not loaded'}${s.pid ? ` · pid ${s.pid}` : ''}\n  ${c.dim}log: ${s.log}${c.reset}` : 'not installed');
   }
+}
+
+/** Whether this machine keeps claude-tracker and claude-core up to date, and how that last went. */
+async function cmdUpdate(action) {
+  const { setUpdates, updateSummary } = await import('./update.js');
+  if (action === 'on' || action === 'off') setUpdates(action === 'on');
+  else if (action !== 'status') throw new Error('claude-tracker update [on|off]');
+  const u = updateSummary();
+  console.log(`\nUpdating itself is ${u.on ? `${c.green}on${c.reset}` : `off ${c.dim}· claude-tracker update on${c.reset}`}\n`);
+  for (const [name, x] of [['claude-tracker', u.tracker], ['claude-core', u.core]]) {
+    if (!x) { console.log(`  ${pad(name, 16)} ${c.dim}not looked at yet${c.reset}`); continue; }
+    console.log(`  ${pad(name, 16)} ${x.why ? `${x.stuck ? c.yellow : c.dim}not updated: ${x.why}${c.reset}` : x.behind ? 'an update is due' : 'up to date'}`);
+    if (x.last) console.log(`  ${pad('', 16)} ${c.dim}${x.last.ok ? `updated to ${x.last.to.slice(0, 7)}` : `${x.last.to.slice(0, 7)} failed, went back: ${x.last.error}`} · ${ago(x.last.at)}${c.reset}`);
+  }
+  console.log();
 }
 
 /* --- Slack ------------------------------------------------------------------ */
@@ -1037,9 +1043,8 @@ async function cmdSync(action, args, flags) {
       const seen = m.online ? 'online' : `last heard ${ago(m.lastSeen)}`;
       const running = m.running.length ? ` · ${m.running.length} session${m.running.length === 1 ? '' : 's'} running` : '';
       console.log(`  ${mark} ${pad(m.name, 28)} ${seen}${running}`);
-      const note = skewNote(m.name, versionOf(m.build));
-      if (note) console.log(`    ${c.yellow}${note}${c.reset}`);
     }
+    for (const note of versionNotes(machines)) console.log(`\n  ${c.yellow}!${c.reset} ${note}`);
   }
   console.log();
 }
@@ -1245,6 +1250,7 @@ ${c.bold}claude-tracker${c.reset} — local usage and rate-limit tracking for Cl
   ${c.bold}where${c.reset}                       print data locations
   ${c.bold}statusline${c.reset} install|uninstall  exact limits via each profile's status line
   ${c.bold}service${c.reset} install|uninstall     run in the background at login (launchd or systemd)
+  ${c.bold}update${c.reset} [on|off]              keep this machine's claude-tracker and claude-core up to date
   ${c.bold}sync${c.reset} add <ssh-host>           sync with the tracker on another machine, over ssh
   ${c.bold}sync${c.reset} [status]|remove <host>|name <name>
   ${c.bold}failover${c.reset} [status]|on|off      switch a profile off an account that runs low
@@ -1306,6 +1312,7 @@ export async function runCli(argv) {
       case 'label': cmdLabel(rest.slice(1)); break;
       case 'statusline': await cmdStatusline(rest[1] ?? 'status', flags); break;
       case 'service': await cmdService(rest[1] ?? 'status', flags); break;
+      case 'update': await cmdUpdate(rest[1] ?? 'status'); break;
       case 'sync': await cmdSync(rest[1] ?? 'status', rest.slice(2), flags); break;
       case 'failover': await refresh({ quiet: true }); await cmdFailover(rest[1] ?? 'status', rest.slice(2), flags); break;
       case 'pool': await cmdPool(rest[1] ?? 'list', rest.slice(2), flags); break;

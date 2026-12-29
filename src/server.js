@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { exec } from 'node:child_process';
-import { overview, history, sessions, modelBreakdown, liveSessions, windowHistory, localState, boxes, build,
+import { runningEntries, versionOf, overview, history, sessions, modelBreakdown, liveSessions, windowHistory, localState, boxes, build,
   machinePanel, landingPanel, storagePanel, surveyNow, startMachineWatch } from './api.js';
 import { setPriority, runNext } from './machine.js';
 import { cacheSummary } from './context.js';
@@ -25,8 +25,9 @@ import { machine, remoteMachines } from './replica.js';
 import { useLinks, onPanel, panelOf, ask, onBoxControl } from './fleet.js';
 import { checkLending, setLending } from './lending.js';
 import { setPlanPrice } from './plans.js';
-import { previewCleanup, runCleanup, onCleanupChange } from './cleanup.js';
+import { cleaning, previewCleanup, runCleanup, onCleanupChange } from './cleanup.js';
 import { isTracker } from './names.js';
+import { startUpdates } from './update.js';
 
 const WEB_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web');
 
@@ -442,6 +443,13 @@ export async function serve({ port = 4785, open = false, refresh, fastRefresh, a
   // would go and keep that for the dashboards and other machines - and, when
   // it is switched on, move the ones that are due.
   let failTimer = null;
+  // A newer version is this process's to fetch as well, when nothing is under way that stopping would cut short.
+  const stopUpdates = web && !tui ? startUpdates({
+    port, serial,
+    cwds: () => [...runningEntries()].map(({ s }) => s.cwd),
+    idle: () => !cleaning() && !drive.acting(),
+    newer: () => remoteMachines().some((m) => versionOf(m.build) === 'newer'),
+  }) : null;
   if (web) {
     let failing = false;
     const told = new Map();
@@ -485,6 +493,7 @@ export async function serve({ port = 4785, open = false, refresh, fastRefresh, a
     closing = true;
     clearInterval(fullTimer);
     clearInterval(failTimer);
+    stopUpdates?.();
     drive?.stop();
     stopWatching();
     sync?.stop();
@@ -565,6 +574,7 @@ async function follow(addr) {
  */
 function startDriving({ sync, log }) {
   let panes = null;
+  let acting = 0;                // what is being typed into sessions just now
   const watchers = new Set();    // links whose machine's bridge follows the sessions here
   const hubs = new Set();        // links to machines with Slack set up themselves
   const asked = new Map();       // request id -> { resolve, reject, timer }
@@ -633,6 +643,8 @@ function startDriving({ sync, log }) {
         onSessions: (list) => { bridge.sessions(null, list); director.sessions(list); tell({ k: 'sessions', list }); },
         onItems: (id, items) => { bridge.items(null, id, items); director.items(id, items); tell({ k: 'items', id, items }); },
       });
+      const act = panes.act.bind(panes);
+      panes.act = async (op) => { acting++; try { return await act(op); } finally { acting--; } };
       bridge.machine(null, machine().name, (op) => panes.act(op));
     } else if (!needed && panes) {
       panes.stop();
@@ -728,6 +740,7 @@ function startDriving({ sync, log }) {
 
   return {
     bridge, control, linked, director,
+    acting: () => acting > 0,
     stop() { clearInterval(timer); panes?.stop(); bridge.stop(); director.stop(); },
   };
 }

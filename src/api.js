@@ -24,6 +24,7 @@ import { directorProfiles } from './director.js';
 import { storageView, startSurveys, survey } from './storage.js';
 import { cleanupState } from './cleanup.js';
 import { agentState, agentSessionsForSampler } from './agents.js';
+import { updateNote, updateSummary } from './update.js';
 
 const UNATTRIBUTED = '__unattributed__';
 
@@ -560,6 +561,13 @@ export function versionOf(peer) {
   return peer.at < mine.at ? 'older' : peer.at > mine.at ? 'newer' : null;
 }
 
+/** What to say of the versions here and on the machines synced with: which is behind, and whether it updates itself. */
+export function versionNotes(remote = remoteMachines()) {
+  const theirs = remote.map((m) => ({ name: m.name, version: versionOf(m.build), update: m.update }));
+  return [updateNote(null, theirs.some((m) => m.version === 'newer') ? 'older' : null, updateSummary()),
+    ...theirs.map((m) => updateNote(m.name, m.version, m.update))].filter(Boolean);
+}
+
 /**
  * The shared GPU and CPU pool on this machine, every job named by the running
  * session it belongs to. Null where neither exists.
@@ -663,7 +671,7 @@ export function profileStates() {
 export function localState() {
   const f = failoverSummary();
   return {
-    running: localSessions(), otherAgents: agentState(), profiles: profileStates(), box: boxPanel(), build: build(),
+    running: localSessions(), otherAgents: agentState(), profiles: profileStates(), box: boxPanel(), build: build(), update: updateSummary(),
     failover: {
       mode: f.mode, at: f.at, best: f.plan?.best ? { label: f.plan.best.label, room: f.plan.best.room } : null,
       entries: (f.plan?.entries ?? []).map((e) => ({
@@ -719,6 +727,7 @@ function syncSummary(now) {
   const peers = listPeers().map((p) => ({ target: p.target, status: p.status, error: p.error, at: p.status_at }));
   const remote = remoteMachines(now);
   const machines = remote.map(({ id, name, online, lastSeen, build: b }) => ({ id, name, online, lastSeen, version: versionOf(b) }));
+  const notes = versionNotes(remote);
   const signedIn = [];
   const main = profileStates().find((p) => p.isDefault);
   if (main?.accountUuid) signedIn.push({ machine: null, accountUuid: main.accountUuid });
@@ -726,7 +735,7 @@ function syncSummary(now) {
     const p = m.profiles.find((x) => x.isDefault);
     if (p?.accountUuid) signedIn.push({ machine: m.name, accountUuid: p.accountUuid });
   }
-  return { name: machine().name, machines, peers, signedIn };
+  return { name: machine().name, machines, peers, signedIn, notes };
 }
 
 /**

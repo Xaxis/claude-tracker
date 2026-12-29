@@ -33,6 +33,9 @@ export function cleanupState(now = Date.now()) {
   return { rev, jobs: [...jobs.values()].sort((a, b) => b.startedAt - a.startedAt) };
 }
 
+/** Whether one is under way. */
+export const cleaning = () => [...jobs.values()].some((j) => j.state === 'running');
+
 function find(id) {
   const c = storageView()?.commands?.find((x) => x.id === id);
   if (!c?.run) throw new Error('that cleanup is not recommended any more: the disks were measured again since');

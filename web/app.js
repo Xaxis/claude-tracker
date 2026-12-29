@@ -816,13 +816,9 @@ function agentList(agents) {
   return [...n].map(([name, k]) => (k > 1 ? `${name} ×${k}` : name)).join(', ');
 }
 
-/** A synced machine on a different tracker shows less on both sides: say which, and what fixes it. */
+/** A machine whose tracker is behind, and whether it updates itself. */
 function renderSkew(ov) {
-  const notes = (ov.sync?.machines ?? []).map((m) => (m.version === 'older'
-    ? `${m.name} runs an older claude-tracker, so it shows no session detail. On ${m.name}: git pull in its claude-tracker checkout, then claude-tracker service install.`
-    : m.version === 'newer'
-      ? `${m.name} runs a newer claude-tracker than this machine. Here: git pull in the claude-tracker checkout, then claude-tracker service install.`
-      : null)).filter(Boolean);
+  const notes = [...(ov.sync?.notes ?? [])];
   // Slack stuck is said the same way: what is wrong, and the command that fixes it.
   if (ov.slack?.error) notes.push(`Slack: ${ov.slack.error}`);
   $('#skew').hidden = !notes.length;

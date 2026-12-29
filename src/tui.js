@@ -316,20 +316,8 @@ function agentList(agents) {
   return [...n].map(([name, k]) => (k > 1 ? `${name} ×${k}` : name)).join(', ');
 }
 
-/** A synced machine on a different tracker shows less on both sides: say which, and what fixes it. */
-function skewLines(sync) {
-  const L = [];
-  for (const m of sync?.machines ?? []) {
-    if (m.version === 'older') {
-      L.push(`  ${C.warning}!${C.reset} ${m.name} runs an older claude-tracker: it shows none of the session detail, and sends less of its own.`);
-      L.push(`    ${C.muted}On ${m.name}: git pull in its claude-tracker checkout, then claude-tracker service install${C.reset}`);
-    } else if (m.version === 'newer') {
-      L.push(`  ${C.warning}!${C.reset} ${m.name} runs a newer claude-tracker than this machine.`);
-      L.push(`    ${C.muted}Here: git pull in the claude-tracker checkout, then claude-tracker service install${C.reset}`);
-    }
-  }
-  return L;
-}
+/** A machine whose tracker is behind, and whether it updates itself. */
+const skewLines = (sync) => (sync?.notes ?? []).map((n) => `  ${C.warning}!${C.reset} ${n}`);
 
 /** Slack stuck, and the command that fixes it. */
 function slackLines(slack) {

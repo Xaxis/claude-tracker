@@ -599,6 +599,7 @@ export function remoteMachines(now = Date.now()) {
       box: current ? state?.box ?? null : null,
       // Undefined while it is not reporting; null when it reports without one.
       build: current && state ? state.build ?? null : undefined,
+      update: current ? state?.update : undefined,
     };
   });
 }
