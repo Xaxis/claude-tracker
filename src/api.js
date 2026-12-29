@@ -17,6 +17,7 @@ import { boxState, boxView, sessionLeases } from './box.js';
 import { mainContext, activeAgents, sessionRecaches, placeName } from './context.js';
 import { readConfig as slackConfig, bridgeStatus } from './bridge.js';
 import { machineView, startSampler, sampleNow } from './machine.js';
+import { landingView, measureNow, startLanding } from './landing.js';
 import { storageView, startSurveys, survey } from './storage.js';
 import { cleanupState } from './cleanup.js';
 import { agentState, agentSessionsForSampler } from './agents.js';
@@ -593,6 +594,7 @@ function sessionNamer() {
 export function startMachineWatch({ surveys = true } = {}) {
   startSampler(runningSessions);
   if (surveys) startSurveys(storageContext);
+  if (surveys) startLanding(() => storageContext().recentDirs);
 }
 
 /** What the storage survey needs: the running sessions, and every folder a session ran in this month. */
@@ -612,6 +614,12 @@ export async function machineOnce() {
   await sampleNow(runningSessions);
   return machinePanel();
 }
+
+/** How long commits take to land in each repository, and how long heavy's jobs queue; null before the first look. */
+export const landingPanel = () => landingView();
+
+/** The same, measured now (the CLI). */
+export const landingOnce = () => measureNow(storageContext().recentDirs);
 
 /** Who fills the disks and who leaves things behind, from the last survey. */
 // The disks as last surveyed, with the cleanups run from the dashboard since.

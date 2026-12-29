@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { exec } from 'node:child_process';
 import { overview, history, sessions, modelBreakdown, liveSessions, windowHistory, localState, boxes, build,
-  machinePanel, storagePanel, surveyNow, startMachineWatch } from './api.js';
+  machinePanel, landingPanel, storagePanel, surveyNow, startMachineWatch } from './api.js';
 import { setPriority, runNext } from './machine.js';
 import { cacheSummary } from './context.js';
 import { verifyWindowModel } from './calibrate.js';
@@ -121,6 +121,7 @@ function handleApi(req, res, url) {
     // This machine's, or with ?on=<machine id> a synced machine's as it last sent it.
     case '/api/machine': return sendJson(res, panelOf('machine', q.get('on'), machinePanel));
     case '/api/storage': return sendJson(res, panelOf('storage', q.get('on'), storagePanel));
+    case '/api/landing': return sendJson(res, landingPanel());
     case '/api/cache': return sendJson(res, cacheSummary());
     case '/api/accounts': return sendJson(res, listAccounts());
     case '/api/accounts.csv': {

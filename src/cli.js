@@ -6,7 +6,7 @@ import {
   listAccounts, accountLabel, resolveAccountEmails, setLabel, attributeEvents,
 } from './accounts.js';
 import { calibrateAll, verifyWindowModel } from './calibrate.js';
-import { overview, modelBreakdown, liveSessions, inUse, boxes, versionOf, machineOnce, storagePanel, surveyNow } from './api.js';
+import { overview, modelBreakdown, liveSessions, inUse, boxes, versionOf, machineOnce, landingOnce, storagePanel, surveyNow } from './api.js';
 import { setPriority, runNext, priorities, TIERS } from './machine.js';
 import { setPlanPrice } from './plans.js';
 import { cacheSummary } from './context.js';
@@ -1088,6 +1088,27 @@ async function cmdMachine(flags) {
   console.log(`\n${c.dim}Set who goes first: claude-tracker priority <project> high|normal|low|paused (the owner's to set).${c.reset}\n`);
 }
 
+/** How long commits take to reach each repository's main branch, and how long heavy's jobs queue. */
+async function cmdLanding(flags) {
+  const v = await landingOnce();
+  if (flags.json) { console.log(JSON.stringify(v, null, 2)); return; }
+  const took = (ms) => (ms == null ? '—' : ms < 60e3 ? '<1m' : duration(ms));
+  const list = flags.all ? v.repos : v.repos.slice(0, 15);
+  console.log(`\n${c.bold}From commit to the main branch${c.reset} ${c.dim}· half land within the first figure, nine in ten within the second${c.reset}`);
+  if (!v.repos.length) console.log(`  ${c.dim}Nothing landed in the last two weeks.${c.reset}`);
+  else console.log(`  ${c.dim}${pad('', 24)} ${pad('last day', 18)} ${pad('last 7 days', 18)} ${pad('7 days before', 18)} commits, landings${c.reset}`);
+  for (const r of list) {
+    const cell = (s) => pad(s.commits ? `${took(s.p50)} · ${took(s.p90)}` : '—', 18);
+    console.log(`  ${c.bold}${pad(r.name, 24)}${c.reset} ${cell(r.day)} ${cell(r.week)} ${cell(r.before)} ${r.week.commits} in ${r.week.landings}`);
+  }
+  if (list.length < v.repos.length) console.log(`  ${c.dim}… ${v.repos.length - list.length} more (--all shows them)${c.reset}`);
+  if (v.queue.length) {
+    console.log(`\n${c.bold}Waiting in heavy's queue${c.reset} ${c.dim}· the last day${c.reset}`);
+    for (const q of v.queue) console.log(`  ${c.bold}${pad(q.name, 24)}${c.reset} ${pad(`${q.jobs} jobs`, 10)} ${pad(`${took(q.p50)} · ${took(q.p90)}`, 18)} ${took(q.waited)} waited, ${took(q.ran)} ran ${c.dim}${q.why ?? ''}${c.reset}`);
+  }
+  console.log('');
+}
+
 /** An account's use this billing period at API prices against what its plan costs, or null. */
 function planLine(a) {
   const b = a.billing, p = a.plan;
@@ -1209,6 +1230,7 @@ ${c.bold}claude-tracker${c.reset} — local usage and rate-limit tracking for Cl
   ${c.bold}sessions${c.reset}                    what is running, its context a turn, who waits for the GPU or CPU
   ${c.bold}agents${c.reset} [--days N] [--json]   other coding agents (Codex, Gemini CLI, ...): limits, sessions, spend
   ${c.bold}machine${c.reset} [--all] [--json]     what uses this machine: cores, memory, jobs and waits, by project
+  ${c.bold}landing${c.reset} [--all] [--json]     how long commits take to reach main, and how long jobs queue
   ${c.bold}priority${c.reset} [<project> <tier>]   who goes first: high, normal, low or paused (the owner's to set)
   ${c.bold}run-next${c.reset} <pid>                start one waiting job before the rest
   ${c.bold}storage${c.reset} [--rescan] [--json]  who fills the disks, and what is left behind
@@ -1291,6 +1313,7 @@ export async function runCli(argv) {
       case 'agents': await refresh({ quiet: true }); cmdAgents(flags); break;
       case 'verify': await refresh({ quiet: true }); cmdVerify(); break;
       case 'machine': await cmdMachine(flags); break;
+      case 'landing': await cmdLanding(flags); break;
       case 'priority': cmdPriority(rest.slice(1), flags); break;
       case 'plan': await refresh({ quiet: true }); cmdPlan(rest.slice(1), overview()); break;
       case 'run-next': cmdRunNext(rest.slice(1)); break;

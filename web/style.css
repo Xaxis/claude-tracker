@@ -262,6 +262,7 @@ main {
 .empty { font-size: 13px; color: var(--text-muted); padding: 8px 0; }
 
 .table-wrap { overflow-x: auto; margin-top: 12px; }
+#landing-queue { margin-top: 24px; }
 table { border-collapse: collapse; width: 100%; font-size: 12px; }
 th, td { text-align: right; padding: 6px 10px; border-bottom: 1px solid var(--gridline); white-space: nowrap; }
 th:first-child, td:first-child { text-align: left; }

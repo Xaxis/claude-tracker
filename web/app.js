@@ -1247,6 +1247,32 @@ function renderCoresTable(cols, names) {
   host.append(table);
 }
 
+/** How long commits take to reach main on this machine, by repository, and how long its jobs queued. */
+function renderLanding(v) {
+  $('#landing').hidden = !v || (!v.repos.length && !v.queue.length);
+  if ($('#landing').hidden) return;
+  const took = (ms) => (ms == null ? '—' : ms < 60e3 ? '<1m' : duration(ms));
+  const both = (s) => (s.commits ?? s.jobs ? `${took(s.p50)} · ${took(s.p90)}` : '—');
+  const fill = (host, heads, rows) => {
+    const table = el('table');
+    const head = el('tr');
+    for (const h of heads) head.append(el('th', null, h));
+    table.append(head);
+    for (const r of rows) {
+      const tr = el('tr');
+      for (const cell of r) tr.append(el('td', null, cell));
+      table.append(tr);
+    }
+    host.replaceChildren(table);
+  };
+  $('#landing-note').textContent = `Measured every 15 min · ${timeOf(v.at)}`;
+  fill($('#landing-table'), ['Repository', 'Last day', 'Last 7 days', '7 days before', 'Commits', 'Landings'],
+    v.repos.slice(0, 15).map((r) => [r.name, both(r.day), both(r.week), both(r.before), String(r.week.commits), String(r.week.landings)]));
+  $('#landing-queue').hidden = !v.queue.length;
+  fill($('#landing-waits'), ['Project', 'Jobs', 'Wait', 'Waited in all', 'Ran in all', 'Mostly'],
+    v.queue.map((q) => [q.name, String(q.jobs), both(q), took(q.waited), took(q.ran), q.why ?? '—']));
+}
+
 /*
  * The owner's rank for a project. The choice shows at once; the server is told
  * one request at a time, and a click made meanwhile is sent next: the last one wins.
@@ -1792,11 +1818,14 @@ async function loadMachine() {
   machineBusy = true;
   try { renderMachine(await getJson(`/api/machine${onParam()}`)); } catch { /* the next tick tries again */ } finally { machineBusy = false; }
 }
+async function loadLanding() {
+  try { renderLanding(await getJson('/api/landing')); } catch { /* the next tick tries again */ }
+}
 async function loadStorage() {
   try { renderStorage(await getJson(`/api/storage${onParam()}`)); } catch { /* the next tick tries again */ }
 }
 setInterval(() => { if (document.visibilityState === 'visible') loadMachine(); }, 3000);
-setInterval(() => { if (document.visibilityState === 'visible') loadStorage(); }, 60e3);
+setInterval(() => { if (document.visibilityState === 'visible') { loadStorage(); loadLanding(); } }, 60e3);
 $('#storage-rescan').addEventListener('click', async (e) => {
   const btn = e.currentTarget;
   btn.disabled = true;
@@ -2074,7 +2103,7 @@ async function loadSlow() {
 }
 
 async function loadAll() {
-  await Promise.all([loadMachine(), loadStorage()]);
+  await Promise.all([loadMachine(), loadStorage(), loadLanding()]);
   await loadFast();
   await loadSlow();
 }

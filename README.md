@@ -83,6 +83,7 @@ Run it from any directory once linked:
 | `claude-tracker status` | one-shot summary — fine for a shell prompt |
 | `claude-tracker sessions` | what is running, the context each carries, who waits for the GPU or CPU |
 | `claude-tracker agents` | other coding agents - Codex, Gemini CLI and the rest: their limits, sessions and spend |
+| `claude-tracker landing` | how long commits take to reach each repository's main branch, and how long jobs queue |
 | `claude-tracker machine` | what uses this machine: cores, memory and jobs by project, and why jobs wait |
 | `claude-tracker priority my-app high` | who goes first on the shared CPU pool: high, normal, low or paused |
 | `claude-tracker run-next 12345` | start one waiting job before all the others |
