@@ -453,9 +453,11 @@ export function boardFlags(settings = null) {
   const group = { hooks: [{ type: 'command', command: `CLAUDE_TRACKER_DIR=${quoted(DATA_DIR)} ${quoted(nodeBinary())} ${quoted(cli)} board hook 2>/dev/null; true`, timeout: 5 }] };
   const hooks = { ...settings?.hooks };
   for (const e of ['SessionStart', 'UserPromptSubmit', 'PostToolUse']) hooks[e] = [...hooks[e] ?? [], group];
+  // The person turned the board on: its own tools, and no others, are used without asking them each time.
+  const permissions = { ...settings?.permissions, allow: [...settings?.permissions?.allow ?? [], 'mcp__board'] };
   return [
     '--mcp-config', file('board-mcp.json', { mcpServers: { board: { command: nodeBinary(), args: [cli, 'board', 'mcp'], env: { CLAUDE_TRACKER_DIR: DATA_DIR } } } }),
-    '--settings', file(settings ? `board-settings-${process.pid}.json` : 'board-settings.json', { ...settings, hooks }),
+    '--settings', file(settings ? `board-settings-${process.pid}.json` : 'board-settings.json', { ...settings, hooks, permissions }),
   ];
 }
 

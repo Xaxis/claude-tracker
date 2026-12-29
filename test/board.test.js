@@ -271,12 +271,13 @@ process.exit(7);`, { mode: 0o755 });
     const on = start(dir, '-c', 'do it');
     assert.deepEqual(on.args, ['--mcp-config', mcp, '--settings', set, '-c', 'do it']);
     assert.deepEqual(Object.keys(on.settings.hooks), ['SessionStart', 'UserPromptSubmit', 'PostToolUse']);
+    assert.deepEqual(on.settings.permissions, { allow: ['mcp__board'] });
     assert.equal(execFileSync('git', ['-C', dir, 'status', '--porcelain'], { encoding: 'utf8' }), '');
   }
   for (const f of [mcp, set]) assert.equal(fs.statSync(f).mode & 0o777, 0o600);
 
   // Of two --settings Claude Code takes one, so the owner's go in with the hook, and are not left behind.
-  const mine = { model: 'm', hooks: { PostToolUse: [{ hooks: [{ type: 'command', command: 'mine' }] }], Stop: [] } };
+  const mine = { model: 'm', permissions: { allow: ['Read'], deny: ['WebFetch'] }, hooks: { PostToolUse: [{ hooks: [{ type: 'command', command: 'mine' }] }], Stop: [] } };
   const file = path.join(root, 'mine.json');
   fs.writeFileSync(file, JSON.stringify(mine));
   for (const given of [['--settings', file], ['--settings', JSON.stringify(mine)], [`--settings=${file}`]]) {
@@ -286,6 +287,7 @@ process.exit(7);`, { mode: 0o755 });
     assert.equal(both.settings.model, 'm');
     assert.deepEqual(both.settings.hooks.PostToolUse.map((g) => g.hooks[0].command === 'mine'), [true, false]);
     assert.deepEqual(both.settings.hooks.Stop, []);
+    assert.deepEqual(both.settings.permissions, { allow: ['Read', 'mcp__board'], deny: ['WebFetch'] }, 'its own tools allowed, beside what the person said');
   }
   assert.deepEqual(fs.readdirSync(a.data).filter((f) => /^board-settings-/.test(f)), []);
 

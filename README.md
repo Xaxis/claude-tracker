@@ -776,7 +776,8 @@ starts there, and `board claude` does the same for one you start by hand. The tw
 files are in the tracker's data folder, and add to the tools and hooks you and the
 project have. So **turning a board on reaches only sessions started afterwards**;
 one already running has it once you leave it and go on with
-`claude-tracker board claude --continue`. A git worktree counts as its project.
+`claude-tracker board claude --continue`. The board's own tools are used there
+without asking; any other asks as it would. A git worktree counts as its project.
 With the board off, both start Claude as ever. `GET /providers` says which
 providers can take it (`can.board`).
 
