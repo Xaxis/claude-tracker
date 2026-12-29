@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { DATA_DIR, HOME, ensureDataDir } from './paths.js';
 import { db, getMeta, setMeta } from './db.js';
 import { parseKeys } from './panes.js';
+import { driverOf, toStart, whoIs } from './providers/index.js';
 import { startTurns } from './turns.js';
 import { checkPriority } from './machine.js';
 import { ownerLines } from './prompts.js';
@@ -146,28 +147,21 @@ export function directorProfiles() {
   return Object.values(accountsOf()).map((a) => a?.profile && expand(a.profile)).filter(Boolean);
 }
 
-/** The token in an env file: `CLAUDE_CODE_OAUTH_TOKEN=…`, maybe exported, maybe quoted. */
-function tokenIn(file) {
-  let text;
-  try { text = fs.readFileSync(file, 'utf8'); } catch { return null; }
-  for (const line of text.split('\n')) {
-    const m = line.match(/^\s*(?:export\s+)?CLAUDE_CODE_OAUTH_TOKEN\s*=\s*(.*?)\s*$/);
-    const v = m?.[1].replace(/^(['"])(.*)\1$/, '$2');
-    if (v) return v;
-  }
-  return null;
-}
-
 class Refused extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
 /**
  * `hands`: `sessions()` the sessions here (null before the first look),
- * `act(op)` the panes' actions, `transcript(id)` a session's transcript,
+ * `act(op)` the panes' actions, `transcript(id)` a session's transcript and whose,
  * `info(id)` its account and context, and `wake()` to have them followed.
  * The bridge is attached once both exist.
  */
+/** The first session a provider's index has in a folder since a start there. */
+const BEGUN = `SELECT session_id id FROM (SELECT session_id, first_ts, 'claude-code' provider FROM sessions WHERE cwd = $cwd AND first_ts >= $at
+    UNION ALL SELECT session_id, first_ts, provider FROM agent_sessions WHERE cwd = $cwd AND first_ts >= $at)
+  WHERE provider = $provider ORDER BY first_ts LIMIT 1`;
+
 export function startDirector({ hands, log = () => {} }) {
   const d = db();
   const q = {
@@ -183,7 +177,7 @@ export function startDirector({ hands, log = () => {} }) {
     take: d.prepare('DELETE FROM director_sessions WHERE session_id = ?'),
     move: d.prepare('UPDATE OR REPLACE director_sessions SET session_id = ? WHERE session_id = ?'),
     start: d.prepare('SELECT * FROM director_starts WHERE ref = ?'),
-    begin: d.prepare('INSERT INTO director_starts (ref, at, socket, cwd, prompt) VALUES (?, ?, ?, ?, ?)'),
+    begin: d.prepare('INSERT INTO director_starts (ref, at, provider, socket, cwd, prompt) VALUES (?, ?, ?, ?, ?, ?)'),
     opened: d.prepare('UPDATE director_starts SET pane = ?, tmux = ?, cwd = ?, profile = ? WHERE ref = ?'),
     cameUp: d.prepare('UPDATE director_starts SET session = ? WHERE ref = ?'),
     firstSaid: d.prepare('UPDATE director_starts SET prompt = NULL WHERE ref = ?'),
@@ -314,7 +308,7 @@ export function startDirector({ hands, log = () => {} }) {
       closeAfter(v).then(({ screen, closed }) => {
         emit(id, 'exited', screen ? { screen } : null);
         if (!v.stopping) {
-          bridge?.directorAfter(id, `:robot_face: Claude ended without *the director* stopping it${closed ? ', so its tmux session was closed' : ''}${screen ? `. Its last lines:\n\`\`\`${screen}\`\`\`` : ''}`).catch(() => {});
+          bridge?.directorAfter(id, `:robot_face: ${whoIs(v.s.provider)} ended without *the director* stopping it${closed ? ', so its tmux session was closed' : ''}${screen ? `. Its last lines:\n\`\`\`${screen}\`\`\`` : ''}`).catch(() => {});
         }
       });
     }
@@ -341,12 +335,12 @@ export function startDirector({ hands, log = () => {} }) {
     if (q.start.get(ref)?.session) byPane.delete(pane);
   }
 
-  /** A session it started, whose Claude has exited: its tmux session closed, and, unless it was stopped, the screen it left. */
+  /** A session it started, whose agent has exited: its tmux session closed, and, unless it was stopped, the screen it left. */
   async function closeAfter(v) {
     let screen = null, closed = false;
     if (!v.stopping) {
       try {
-        const r = await hands.act({ op: 'early', pane: v.s.pane, socket: v.s.socket, any: true });
+        const r = await hands.act({ op: 'early', provider: v.s.provider, pane: v.s.pane, socket: v.s.socket, any: true });
         if (r.shell) screen = r.screen.text.split('\n').filter((x) => x.trim()).slice(-12).join('\n').slice(-1500) || null;
       } catch { /* gone already */ }
     }
@@ -415,24 +409,24 @@ export function startDirector({ hands, log = () => {} }) {
   /**
    * A start not up yet: still starting, stopped on a question, or ended
    * before it began - with what its screen says. Only a pane back at its
-   * shell has ended: one running anything else may be Claude by another name.
+   * shell has ended: one running anything else may be the agent by another name.
    */
   async function examine(l) {
     let r;
-    try { r = await hands.act({ op: 'early', pane: l.pane, socket: l.socket, any: true }); } catch (err) {
-      return /gone/.test(err.message) ? { state: 'gone', why: 'its tmux session closed before Claude started' } : { state: 'starting' };
+    try { r = await hands.act({ op: 'early', provider: l.provider, pane: l.pane, socket: l.socket, any: true }); } catch (err) {
+      return /gone/.test(err.message) ? { state: 'gone', why: `its tmux session closed before ${whoIs(l.provider)} started` } : { state: 'starting' };
     }
     const { screen, shell } = r;
     if (shell) {
       const last = screen.text.split('\n').map((x) => x.trim()).filter(Boolean).slice(-6).join(' / ');
-      return { state: 'ended', why: `Claude ended before it started${last ? `: ${clip(last, 400)}` : ''}` };
+      return { state: 'ended', why: `${whoIs(l.provider)} ended before it started${last ? `: ${clip(last, 400)}` : ''}` };
     }
     if (screen.options?.length) {
       const d = screen.dialog;
       const asked = d ? [d.title, ...d.body.slice(0, 3).map((x) => x.text)].join(' ') : screen.text.split('\n').filter(Boolean).slice(-6).join(' / ');
       // On an account's own profile no one is there to answer: the owner does, once, as setting it up did.
-      const answer = l.profile ? ` - answer it once in ${tilde(l.profile)}: run \`CLAUDE_CONFIG_DIR=${tilde(l.profile)} claude\` in that folder, or in the git repo it is a worktree of, since trusting a repo trusts its worktrees` : '';
-      return { state: 'asking', why: `Claude asked something before it started, so it was closed: ${clip(asked, 400)}${answer}` };
+      const answer = l.profile ? ` - answer it once in ${tilde(l.profile)}: ${driverOf(l.provider).answerIn(l.profile)}` : '';
+      return { state: 'asking', why: `${whoIs(l.provider)} asked something before it started, so it was closed: ${clip(asked, 400)}${answer}` };
     }
     return { state: 'starting' };
   }
@@ -453,7 +447,7 @@ export function startDirector({ hands, log = () => {} }) {
         if (x.state === 'starting') {
           if (Date.now() - l.at < LAUNCH_GIVE_UP_MS) return;
           const took = LAUNCH_GIVE_UP_MS < 120_000 ? `${Math.round(LAUNCH_GIVE_UP_MS / 1000)} seconds` : `${Math.round(LAUNCH_GIVE_UP_MS / 60_000)} minutes`;
-          x = { state: 'late', why: `Claude was not up after ${took}, so it was closed` };
+          x = { state: 'late', why: `${whoIs(l.provider)} was not up after ${took}, so it was closed` };
         }
         await abandon(l, x);
         if (l.ref) { q.forget.run(`director:${l.ref}`); byPane.delete(l.pane); }
@@ -490,7 +484,7 @@ export function startDirector({ hands, log = () => {} }) {
   /** Where each turn of a session's transcript starts, caught up with it (turns.js); null before it has one. */
   async function turnIndex(id) {
     const p = hands.transcript(id);
-    return p ? turns.index(id, p) : null;
+    return p ? turns.index(id, p.path, driverOf(p.provider)) : null;
   }
   /** Turns `from` (0-based) on, at most `limit`: what was asked, what it did, and what it said last. */
   const readTurns = (t, from, limit) => turns.read(t, from, limit);
@@ -507,13 +501,10 @@ export function startDirector({ hands, log = () => {} }) {
   }
 
   /**
-   * What a session on one of its accounts starts with: the account's own
-   * profile and token. Refused, saying what to do, until both are ready. Whether
-   * a folder is trusted there is Claude Code's call, made as it starts: its rule
-   * changes between versions (2.1.337 stopped counting a trusted folder above a
-   * git repo), so a start that stops to ask is refused saying how to answer it.
+   * What a session on one of its accounts starts with, { env, profile }, as its
+   * provider signs one in. Refused, saying what to do, until the account is ready.
    */
-  function accountEnv(name) {
+  function accountFor(name, provider) {
     const accounts = accountsOf();
     const names = Object.keys(accounts);
     if (name == null) {
@@ -524,12 +515,8 @@ export function startDirector({ hands, log = () => {} }) {
     if (!a) throw new Refused(400, names.length ? `account: one of ${names.join(', ')}` : `account: none is set up in ${tilde(CONFIG_FILE)}`);
     if (!a.env || !a.profile) throw new Refused(409, `account ${name} needs an env file and a profile in ${tilde(CONFIG_FILE)}`);
     const envFile = expand(a.env), profile = expand(a.profile);
-    const token = tokenIn(envFile);
-    if (!token) throw new Refused(409, `account ${name} has no token yet: CLAUDE_CODE_OAUTH_TOKEN in ${tilde(envFile)}`);
-    if (!/^[\w.~+/=-]+$/.test(token)) throw new Refused(409, `the token in ${tilde(envFile)} does not look like one`);
-    const cfg = readJson(path.join(profile, '.claude.json'));
-    if (!cfg?.hasCompletedOnboarding) throw new Refused(409, `${tilde(profile)} is not set up yet: run \`CLAUDE_CONFIG_DIR=${tilde(profile)} claude\` once, with its token set, to choose a theme`);
-    return { CLAUDE_CONFIG_DIR: profile, CLAUDE_CODE_OAUTH_TOKEN: token };
+    if (!provider.session.account) throw new Refused(409, `account ${name}: ${provider.label} can't be started on a set-up account`);
+    try { return { env: provider.session.account(name, { envFile, profile }), profile }; } catch (err) { throw new Refused(409, err.message); }
   }
 
   /* --- a start asked for by name -------------------------------------------------- */
@@ -544,7 +531,7 @@ export function startDirector({ hands, log = () => {} }) {
    * down before anything is started, and the tmux session carries the ref's
    * mark, so there is no moment at which a second could be. One that ended is
    * given back as ended: a new attempt is a new ref. A start that failed
-   * before Claude was up is forgotten, and may be asked for again.
+   * before the agent was up is forgotten, and may be asked for again.
    */
   function startOnce(as, ref, body, start) {
     if (ref == null) return start(body, null);
@@ -557,9 +544,10 @@ export function startDirector({ hands, log = () => {} }) {
       if (back) return { ...back, ref, again: true };
       q.oldStarts.run(Date.now() - START_KEEP_MS);
       q.forget.run(key);
+      const provider = providerFor(body).id;
       const socket = all.find((s) => s.pane)?.socket ?? null;
       const prompt = typeof body.prompt === 'string' && body.prompt.trim() ? body.prompt : null;
-      q.begin.run(key, Date.now(), socket, String(body.cwd ?? ''), prompt);
+      q.begin.run(key, Date.now(), provider, socket, String(body.cwd ?? ''), prompt);
       try {
         return { ...(await start(body, { ref, key, socket, tag: tagOf(key) })), ref };
       } catch (err) {
@@ -591,10 +579,10 @@ export function startDirector({ hands, log = () => {} }) {
       return { id: s.sessionId, tmux: s.tmux, cwd: row.cwd, ...(as === 'owner' ? { pane: s.pane } : {}), state: (await describe(s)).state };
     }
     // Up and over while the tracker was down: what it said there is all that is left of it.
-    const id = row.session ?? (row.pane && d.prepare('SELECT session_id id FROM sessions WHERE cwd = ? AND first_ts >= ? ORDER BY first_ts LIMIT 1').get(row.cwd, row.at)?.id);
+    const id = row.session ?? (row.pane && d.prepare(BEGUN).get({ cwd: row.cwd, at: row.at, provider: row.provider })?.id);
     if (id) return { id, tmux: row.tmux, cwd: row.cwd, ...(as === 'owner' ? { pane: row.pane } : {}), state: 'ended' };
     if (!mark) return null;
-    // Its tmux session is there and Claude is not up in it.
+    // Its tmux session is there and nothing is up in it.
     const l = followed(as, { ...row, pane: mark.pane, tmux: mark.tmux });
     const at = { id: null, tmux: mark.tmux, cwd: row.cwd };
     if (as === 'owner') {
@@ -615,9 +603,9 @@ export function startDirector({ hands, log = () => {} }) {
     const ref = row.ref.slice(as.length + 1);
     if (byPane.get(row.pane) !== row.ref) {
       byPane.set(row.pane, row.ref);
-      hands.act({ op: 'adopt', pane: row.pane, at: row.at, prompt: as === 'owner' ? row.prompt : null }).catch((err) => log(`start ${row.tmux}: ${err.message}`));
+      hands.act({ op: 'adopt', provider: row.provider, pane: row.pane, at: row.at, prompt: as === 'owner' ? row.prompt : null }).catch((err) => log(`start ${row.tmux}: ${err.message}`));
     }
-    const l = { pane: row.pane, socket: row.socket, tmux: row.tmux, cwd: row.cwd, at: row.at };
+    const l = { provider: row.provider, pane: row.pane, socket: row.socket, tmux: row.tmux, cwd: row.cwd, at: row.at };
     if (as === 'owner') { if (!ownerLaunches.has(row.pane)) ownerLaunches.set(row.pane, l); return ownerLaunches.get(row.pane); }
     if (!launches.has(row.pane)) launches.set(row.pane, { ...l, ref, prompt: row.prompt, profile: row.profile, checking: false });
     return launches.get(row.pane);
@@ -643,6 +631,11 @@ export function startDirector({ hands, log = () => {} }) {
     }
   }
 
+  /** The provider a start names; unsaid, the only one there is. */
+  function providerFor(body) {
+    try { return toStart(body.provider ?? null); } catch (err) { throw new Refused(400, err.message); }
+  }
+
   async function launch(body, once = null) {
     if (paused()) throw new Refused(409, 'the owner paused the director from Slack');
     if (!bridge?.directorReady()) throw new Refused(409, 'Slack is not set up here, and nothing the director does may go unseen');
@@ -652,11 +645,12 @@ export function startDirector({ hands, log = () => {} }) {
     const model = body.model == null ? null : str(body.model, 'model', 64);
     if (model && !/^[A-Za-z0-9._[\]-]+$/.test(model)) throw new Refused(400, 'model: a model name, such as opus or claude-opus-5-5');
     const prompt = body.prompt == null ? null : str(body.prompt, 'prompt', BODY_MAX);
-    const env = accountEnv(body.account ?? null);
+    const provider = providerFor(body);
+    const { env = null, profile = null } = accountFor(body.account ?? null, provider) ?? {};
     let r;
-    try { r = await hands.act({ op: 'launch', dir: cwd, name, model, env, ...(once ? { tag: once.tag, socket: once.socket } : {}) }); } catch (err) { throw new Refused(400, err.message); }
-    opened(once, r, env?.CLAUDE_CONFIG_DIR);
-    const l = { ref: once?.ref, pane: r.pane, socket: r.socket, tmux: r.tmux, cwd: r.dir, prompt: prompt?.trim() ? prompt : null, at: Date.now(), checking: true, profile: env?.CLAUDE_CONFIG_DIR ?? null };
+    try { r = await hands.act({ op: 'launch', provider: provider.id, dir: cwd, name, model, env, ...(once ? { tag: once.tag, socket: once.socket } : {}) }); } catch (err) { throw new Refused(400, err.message); }
+    opened(once, r, profile);
+    const l = { ref: once?.ref, provider: r.provider, pane: r.pane, socket: r.socket, tmux: r.tmux, cwd: r.dir, prompt: prompt?.trim() ? prompt : null, at: Date.now(), checking: true, profile };
     let s = await new Promise((resolve) => {
       l.found = resolve;
       launches.set(r.pane, l);
@@ -677,13 +671,13 @@ export function startDirector({ hands, log = () => {} }) {
 
   /* --- the owner, from Overlook ------------------------------------------------- */
 
-  // Panes the owner started from Overlook, until Claude is up in them: their first dialog is the owner's to answer.
+  // Panes the owner started from Overlook, until the agent is up in them: their first dialog is the owner's to answer.
   const ownerLaunches = new Map();   // pane -> { pane, socket, tmux, cwd, at }
   const OWNER_LAUNCH_KEEP_MS = 15 * 60_000;
 
   /**
    * Started as `new <folder>` starts one from Slack: the owner's own profile,
-   * the owner's session, its first message typed once it is up. Claude may
+   * the owner's session, its first message typed once it is up. It may
    * ask something before it starts - to trust a new folder, say: that is
    * answered, not given up on, as `asks`.
    */
@@ -695,12 +689,11 @@ export function startDirector({ hands, log = () => {} }) {
     const model = body.model == null ? null : str(body.model, 'model', 64);
     if (model && !/^[A-Za-z0-9._[\]-]+$/.test(model)) throw new Refused(400, 'model: a model name, such as opus or claude-opus-5-5');
     const prompt = body.prompt == null ? null : str(body.prompt, 'prompt', BODY_MAX);
-    const base = process.env.CLAUDE_TRACKER_LAUNCH || 'claude';
-    const command = body.skipPermissions ? `${base} --dangerously-skip-permissions` : base;
+    const provider = providerFor(body).id;
     let r;
-    try { r = await hands.act({ op: 'launch', dir: cwd, name, model, prompt: prompt?.trim() ? prompt : null, command, ...(once ? { tag: once.tag, socket: once.socket } : {}) }); } catch (err) { throw new Refused(400, err.message); }
+    try { r = await hands.act({ op: 'launch', provider, dir: cwd, name, model, prompt: prompt?.trim() ? prompt : null, skipPermissions: !!body.skipPermissions, ...(once ? { tag: once.tag, socket: once.socket } : {}) }); } catch (err) { throw new Refused(400, err.message); }
     opened(once, r);
-    const l = { pane: r.pane, socket: r.socket, tmux: r.tmux, cwd: r.dir, at: Date.now() };
+    const l = { provider, pane: r.pane, socket: r.socket, tmux: r.tmux, cwd: r.dir, at: Date.now() };
     ownerLaunches.set(r.pane, l);
     for (const [p, x] of ownerLaunches) if (Date.now() - x.at > OWNER_LAUNCH_KEEP_MS) ownerLaunches.delete(p);
     const up = (all) => (all ?? []).find((s) => s.pane === r.pane && s.sessionId);
@@ -709,7 +702,7 @@ export function startDirector({ hands, log = () => {} }) {
       hands.wake();
       const s = up(hands.sessions());
       if (s) { ownerLaunches.delete(r.pane); return { id: s.sessionId, tmux: r.tmux, cwd: r.dir, pane: r.pane }; }
-      // Its shell shows first, for a moment, before Claude: only looked at once Claude has had time to draw.
+      // Its shell shows first, for a moment, before the agent: only looked at once that has had time to draw.
       const since = Date.now() - l.at;
       const x = since > 2500 ? await early(l).catch(() => null) : null;
       if (x?.state === 'ended' && since > 10_000) { await settled(l, x); throw new Refused(409, x.why); }
@@ -719,22 +712,22 @@ export function startDirector({ hands, log = () => {} }) {
     return { id: null, tmux: r.tmux, cwd: r.dir, pane: r.pane, pending: 'not up yet: GET /launches/<pane> says how it is getting on' };
   }
 
-  /** A pane the owner started, before Claude is up: up (with its id), starting, asking (what, and the choices), or ended. */
+  /** A pane the owner started, before the agent is up: up (with its id), starting, asking (what, and the choices), or ended. */
   async function early(l) {
     const s = (hands.sessions() ?? []).find((x) => x.pane === l.pane && x.sessionId);
     if (s) return { state: 'up', id: s.sessionId };
     let r;
-    try { r = await hands.act({ op: 'early', pane: l.pane, socket: l.socket, any: true }); } catch (err) {
-      return /gone/.test(err.message) ? { state: 'ended', why: 'its tmux session closed before Claude started' } : { state: 'starting' };
+    try { r = await hands.act({ op: 'early', provider: l.provider, pane: l.pane, socket: l.socket, any: true }); } catch (err) {
+      return /gone/.test(err.message) ? { state: 'ended', why: `its tmux session closed before ${whoIs(l.provider)} started` } : { state: 'starting' };
     }
     const text = r.screen.text.split('\n').slice(-24).join('\n').trim();
-    if (r.shell) return { state: 'ended', why: `Claude ended before it started: ${clip(text.split('\n').filter(Boolean).slice(-4).join(' / '), 400)}`, text };
+    if (r.shell) return { state: 'ended', why: `${whoIs(l.provider)} ended before it started: ${clip(text.split('\n').filter(Boolean).slice(-4).join(' / '), 400)}`, text };
     if (r.screen.options?.length) return { state: 'asking', text, choices: r.screen.options.map((o, i) => ({ key: String(i + 1), label: o.label })) };
     return { state: 'starting', text };
   }
 
   /**
-   * An owner's start that has come up or ended is forgotten; one that ended before Claude began
+   * An owner's start that has come up or ended is forgotten; one that ended before the agent began
    * has its tmux session closed, as the director's are, so no shell is left behind that no
    * dashboard shows. Only a pane back at a shell that no one has open is closed.
    */
@@ -752,10 +745,10 @@ export function startDirector({ hands, log = () => {} }) {
 
   /** The owner answers a first dialog by its number. */
   async function earlyChoice(l, n) {
-    const r = await hands.act({ op: 'early', pane: l.pane, socket: l.socket });
+    const r = await hands.act({ op: 'early', provider: l.provider, pane: l.pane, socket: l.socket });
     const o = r.screen.options?.[n - 1];
     if (!o) throw new Refused(409, r.screen.options?.length ? `it offers ${r.screen.options.length} choices` : 'it is not asking anything now');
-    await hands.act({ op: 'early', pane: l.pane, socket: l.socket, keys: o.keys.map((k) => k.toLowerCase()) });
+    await hands.act({ op: 'early', provider: l.provider, pane: l.pane, socket: l.socket, keys: o.keys.map((k) => k.toLowerCase()) });
     await new Promise((res) => setTimeout(res, 600));
     return settled(l, await early(l));
   }
@@ -815,7 +808,7 @@ export function startDirector({ hands, log = () => {} }) {
     return { keys: b.keys };
   }
 
-  /** A slash command, as typed. */
+  /** A slash command, checked: what is typed for it is its provider's. */
   function commandOf(b) {
     const name = String(b.name ?? '');
     if (!['compact', 'clear', 'model'].includes(name)) throw new Refused(400, 'name: compact, clear or model');
@@ -823,7 +816,14 @@ export function startDirector({ hands, log = () => {} }) {
     if (name === 'model' && !/^[A-Za-z0-9._[\]-]{1,64}$/.test(arg)) throw new Refused(400, 'model needs arg: a model name, such as opus');
     if (name !== 'model' && name !== 'compact' && arg) throw new Refused(400, `${name} takes no arg`);
     if (arg.length > 2000) throw new Refused(400, 'arg: too long');
-    return `/${name}${arg ? ` ${arg}` : ''}`;
+    return { name, arg };
+  }
+
+  /** What to type into a session for one of its provider's commands; refused when it has none such. */
+  function typedFor(provider, { name, arg }) {
+    const text = driverOf(provider)?.command(name, arg);
+    if (!text) throw new Refused(409, `${whoIs(provider)} has no ${name}`);
+    return text;
   }
 
   /**
@@ -884,12 +884,13 @@ export function startDirector({ hands, log = () => {} }) {
     return { ok: true };
   }
 
-  function stopAs(id, as) {
+  function stopAs(s, as) {
+    const id = s.sessionId, exit = typedFor(s.provider, { name: 'exit' });
     return write(id, async () => {
-      // Said before typing: Claude can have exited before this hears back.
+      // Said before typing: it can have exited before this hears back.
       const v = seen.get(id);
       if (v) v.stopping = true;
-      try { return await (as === 'owner' ? ownerType(id, '/exit', 'stopped it with') : bridge.directorType(id, '/exit', 'stopped it with')); } catch (err) {
+      try { return await (as === 'owner' ? ownerType(id, exit, 'stopped it with') : bridge.directorType(id, exit, 'stopped it with')); } catch (err) {
         if (v) v.stopping = false;
         throw err;
       }
@@ -898,7 +899,7 @@ export function startDirector({ hands, log = () => {} }) {
 
   /* --- the owner's other machines ------------------------------------------------- */
 
-  const elsewhere = new Map();   // session id -> { machine, at, tmux }: the synced machine it was last listed on, and its tmux session there
+  const elsewhere = new Map();   // session id -> { machine, at, tmux }: the synced machine it was last listed on, and its tmux session and provider there
   const tails = new Map();       // session id there, outside tmux -> how many of its turns come before the ones its screen shows
   const here = () => ({ ...hands.here(), here: true });
   const there = (p) => ({ id: p.id, name: p.name, here: false });
@@ -914,8 +915,8 @@ export function startDirector({ hands, log = () => {} }) {
   function fromPeer(p, list, full) {
     const now = Date.now();
     for (const [id, w] of elsewhere) if ((full && w.machine === p.id) || now - w.at > ELSEWHERE_KEEP_MS) elsewhere.delete(id);
-    return (Array.isArray(list) ? list : []).filter((s) => typeof s?.id === 'string').map((s) => {
-      elsewhere.set(s.id, { machine: p.id, at: now, tmux: s.tmux });
+    return (Array.isArray(list) ? list : []).filter((s) => typeof s?.id === 'string').map(({ provider, ...s }) => {
+      elsewhere.set(s.id, { machine: p.id, at: now, tmux: s.tmux, provider });
       // Its pane is in that machine's tmux, not one here, whatever its tracker sends.
       return { ...s, owner: 'owner', thread: bridge?.threadOf(s.id, p.id) ?? null, socket: null, pane: null, machine: there(p) };
     });
@@ -1018,13 +1019,13 @@ export function startDirector({ hands, log = () => {} }) {
     const on = `on ${hands.here().name}`;
     const id = typeof op.id === 'string' ? op.id : '';
     switch (op.ask) {
-      case 'sessions': return Promise.all((await list(true)).filter((x) => !op.id || x.sessionId === op.id).map((x) => describe(x)));
+      case 'sessions': return Promise.all((await list(true)).filter((x) => !op.id || x.sessionId === op.id).map(async (x) => ({ ...(await describe(x)), provider: x.provider })));
       case 'screen': return screenOf(drivable(await find(id, on)), !!op.ansi);
       case 'turns': return turnsOf(await find(id, on), whole(op.after, 0, Number.MAX_SAFE_INTEGER, 0), whole(op.limit, 1, 100, 20));
       case 'input': return inputTo(drivable(await find(id, on)), inputSeq(op.seq));
       case 'type': drivable(await find(id, on)); return ownerType(id, str(op.text, 'text', BODY_MAX), ['ran', 'stopped it with'].includes(op.how) ? op.how : 'typed');
       case 'keys': drivable(await find(id, on)); return ownerKeys(id, keysOf(op));
-      case 'stop': drivable(await find(id, on)); return stopAs(id, 'owner');
+      case 'stop': return stopAs(drivable(await find(id, on)), 'owner');
       case 'prompts': return ownerLines(promptsAsk(op));
       case 'board': return boardFor(op);
       // Its own sessions looked at first: a start goes on the tmux server they use.
@@ -1251,12 +1252,12 @@ export function startDirector({ hands, log = () => {} }) {
         return owner ? ownerKeysAt(at, id, k) : write(id, () => bridge.directorKeys(id, k));
       }
       if (postReq && op === 'command') {
-        const typed = commandOf(await body(req));
+        const typed = typedFor(s ? s.provider : elsewhere.get(id)?.provider, commandOf(await body(req)));
         return owner ? ownerTypeAt(at, id, typed, 'ran') : write(id, () => bridge.directorType(id, typed, 'ran'));
       }
       if (postReq && op === 'stop') {
-        if (!at.p) return stopAs(id, as);
-        if (viaThread(at, id)) return bridge.directorType(id, '/exit', 'stopped it with', 'owner', at.p.id);
+        if (s) return stopAs(s, as);
+        if (viaThread(at, id)) return bridge.directorType(id, typedFor(elsewhere.get(id)?.provider, { name: 'exit' }), 'stopped it with', 'owner', at.p.id);
         return peerCall(at.p, { ask: 'stop', id });
       }
     }

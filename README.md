@@ -959,6 +959,22 @@ names an account. Synced machines exchange it as they do Claude's - a machine on
 a tracker from before this is sent none of it, so its own figures stay
 Claude's alone.
 
+#### Driving another agent's sessions
+
+Following a session, typing into it, its screen, prompts, turns, Slack thread and
+the director all go through one interface, a provider's `session`, written down
+in `src/providers/index.js`. Claude Code has one (`src/providers/claude.js`). The
+agents above have none yet: they are counted and listed, not driven.
+
+An agent that runs in a terminal joins by getting a `session`: which of its
+sessions are running and in which tmux pane, how its transcript reads, what its
+questions and input box look like, the keys that stop it, its command line, and
+what to type for the commands it has. What it hasn't is not offered in Slack and
+is refused by the API. With more than one agent to start, a start says which:
+`provider` in `POST /sessions`, or `new <provider> <folder>` in Slack. None is
+taken for granted. `fakes/pal-provider.js` is a small whole one, for a made-up
+agent, and `test/session-provider.test.js` drives it beside Claude Code.
+
 None of it is mixed into Claude's numbers: an agent's call never counts toward
 a Claude account's windows, ceiling, failover or totals. Driving sessions from
 Slack and from a local service is still Claude Code's alone.
@@ -1337,7 +1353,7 @@ depend on your own usage history.
 | `src/signin.js` | a profile's sign-in, read and moved the way Claude Code keeps it |
 | `src/billing.js` | projects the subscription cycle from its start date |
 | `src/agents.js` | other coding agents' sessions: reading, storing, running now, and what the dashboards show of them |
-| `src/providers/` | each agent's own ways (Codex, Gemini CLI, Qwen Code, opencode, Copilot CLI, Goose, Kimi Code): its homes, files, sign-in and processes, and its models' prices |
+| `src/providers/` | each agent's own ways (Codex, Gemini CLI, Qwen Code, opencode, Copilot CLI, Goose, Kimi Code): its homes, files, sign-in and processes, and its models' prices; and how sessions are driven, one way per agent that can be (Claude Code) |
 | `src/api.js` | aggregation for both dashboards |
 | `src/context.js` | what each session carries per turn, and caches re-written after a pause |
 | `src/box.js` | the shared GPU lease and CPU pool, each job named by its session |
@@ -1346,7 +1362,7 @@ depend on your own usage history.
 | `src/tui.js` | terminal dashboard |
 | `src/server.js` | HTTP API, static files, live updates |
 | `web/` | browser dashboard |
-| `fakes/` | stand-ins for Slack and Claude Code's terminal, for the tests |
+| `fakes/` | stand-ins for Slack, Claude Code's terminal and a made-up agent's, for the tests |
 
 ## License
 

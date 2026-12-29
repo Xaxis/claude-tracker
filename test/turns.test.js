@@ -8,7 +8,8 @@ import path from 'node:path';
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-tracker-turns-'));
 process.env.CLAUDE_TRACKER_DIR = TMP;
 const { db, closeDb } = await import('../src/db.js');
-const { startTurns, scan, wanted } = await import('../src/turns.js');
+const { startTurns, scan } = await import('../src/turns.js');
+const { default: { session: agent }, wanted } = await import('../src/providers/claude.js');
 process.on('exit', () => { try { closeDb(); fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* best effort */ } });
 
 let at = Date.parse('2026-12-19T10:00:00Z');
@@ -65,7 +66,7 @@ test('turns start at what a person typed, and each says what was asked, done and
     command('/compact'), human('second'), ran('make'), interrupted(),
     human('third'), said('on it'), ran('make test'));
   const turns = startTurns();
-  const t = await turns.index('one', file);
+  const t = await turns.index('one', file, agent);
   assert.equal(t.starts.length, 3, 'a command and a notification start no turn');
   const [a, b, c] = await turns.read(t, 0, 10);
   assert.deepEqual({ ...a, at: null }, { n: 1, at: null, prompt: 'first', answer: 'noted', tools: [{ verb: 'ran', what: 'ls' }] });
@@ -82,18 +83,18 @@ test('a turn is read once: what it gains is added to what was read of it before'
   const file = newFile();
   append(file, human('go'), said('AAAA'));
   const turns = startTurns();
-  let t = await turns.index('two', file);
+  let t = await turns.index('two', file, agent);
   assert.equal((await turns.read(t, 0, 1))[0].answer, 'AAAA');
   // The bytes already read changed under it: a reader that went back over them would see BBBB.
   overwrite(file, 'AAAA', 'BBBB');
   append(file, ran('deploy'));
-  t = await turns.index('two', file);
+  t = await turns.index('two', file, agent);
   const [turn] = await turns.read(t, 0, 1);
   assert.equal(turn.answer, 'AAAA');
   assert.deepEqual(turn.tools, [{ verb: 'ran', what: 'deploy' }]);
   // A new turn closes it: the rest of it is added, and it is kept as it ended.
   append(file, said('CCCC'), human('next'), said('ok'));
-  t = await turns.index('two', file);
+  t = await turns.index('two', file, agent);
   const [first, second] = await turns.read(t, 0, 2);
   assert.deepEqual({ answer: first.answer, tools: first.tools }, { answer: 'CCCC', tools: [{ verb: 'ran', what: 'deploy' }] });
   assert.equal(second.answer, 'ok');
@@ -104,12 +105,12 @@ test('a turn is read once: what it gains is added to what was read of it before'
 test('where turns start outlives a restart, so a transcript is not read again from its start', async () => {
   const file = newFile();
   append(file, human('one'), said('a'), human('two'), said('b'));
-  const t1 = await startTurns().index('three', file);
+  const t1 = await startTurns().index('three', file, agent);
   assert.deepEqual(t1.starts.length, 2);
   // Were it read again, the first prompt would no longer count.
   overwrite(file, '"kind":"human"', '"kind":"humax"');
   append(file, human('three'), said('c'));
-  const t2 = await startTurns().index('three', file);
+  const t2 = await startTurns().index('three', file, agent);
   assert.equal(t2.starts.length, 3, 'two remembered, one new');
   assert.deepEqual(t2.starts.slice(0, 2), t1.starts);
   assert.equal((await startTurns().read(t2, 2, 1))[0].prompt, 'three');
@@ -119,15 +120,15 @@ test('a transcript written again from scratch, or replaced, is read from its sta
   const file = newFile();
   append(file, human('one'), said('a'), human('two'), said('b'));
   const turns = startTurns();
-  assert.equal((await turns.index('four', file)).starts.length, 2);
+  assert.equal((await turns.index('four', file, agent)).starts.length, 2);
   fs.writeFileSync(file, '');
   append(file, human('only'));
-  assert.equal((await turns.index('four', file)).starts.length, 1, 'shorter than was read');
+  assert.equal((await turns.index('four', file, agent)).starts.length, 1, 'shorter than was read');
   // A different file in its place, longer than what was read.
   const other = `${file}.new`;
   append(other, human('x'), human('y'), human('z'), said('long enough to be longer than what was there'));
   fs.renameSync(other, file);
-  const t = await turns.index('four', file);
+  const t = await turns.index('four', file, agent);
   assert.equal(t.starts.length, 3);
   assert.deepEqual((await turns.read(t, 0, 3)).map((x) => x.prompt), ['x', 'y', 'z']);
 });
@@ -139,7 +140,7 @@ test('a long read gives way to everything else between slices', async () => {
   append(file, said('finished'));
   const turns = startTurns({ slice: 64 * 1024 });
   const order = [];
-  const done = turns.index('five', file).then((t) => { order.push('indexed'); return t; });
+  const done = turns.index('five', file, agent).then((t) => { order.push('indexed'); return t; });
   setImmediate(() => order.push('the rest'));
   const t = await done;
   assert.deepEqual(order, ['the rest', 'indexed']);
@@ -148,7 +149,7 @@ test('a long read gives way to everything else between slices', async () => {
   assert.equal(turn.tools.length, 40);
   // The same, read through without slices, as before: nothing is lost by them.
   const items = [];
-  await scan(file, 0, fs.statSync(file).size, (e) => items.push(e.type), { all: true, slice: 64 * 1024 });
+  await scan(file, 0, fs.statSync(file).size, (e) => items.push(e.type), { agent, all: true, slice: 64 * 1024 });
   assert.equal(items.filter((x) => x === 'assistant').length, 41);
 });
 
@@ -157,7 +158,7 @@ test('reads of one session are done in turn, never over each other', async () =>
   append(file, human('go'));
   for (let i = 0; i < 20; i++) append(file, records(16), ran(`n${i}`));
   const turns = startTurns({ slice: 32 * 1024 });
-  const t = await turns.index('six', file);
+  const t = await turns.index('six', file, agent);
   const [a, b] = await Promise.all([turns.read(t, 0, 1), turns.read(t, 0, 1)]);
   assert.equal(a[0].tools.length, 20);
   assert.deepEqual(a, b, 'each tool counted once');

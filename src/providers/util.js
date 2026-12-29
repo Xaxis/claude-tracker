@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { HOME } from '../paths.js';
 
 /** What the providers share: reading small files, and telling a database's size and age. */
 
@@ -53,3 +54,10 @@ export const runs = (p, re) => /^(?:node|nodejs|MainThread|bun)/.test(p.comm) &&
 
 /** Busy while the session wrote in the last few seconds; agents in a database say no more. */
 export const recentlyWritten = (at, now) => (at && now - at < 10_000 ? 'busy' : 'idle');
+
+/** On one line, and at most `n` characters. */
+export const short = (s, n) => { s = String(s ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
+/** What a terminal was sent, without its colours and other codes. */
+// eslint-disable-next-line no-control-regex
+export const stripAnsi = (s) => String(s).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '');
+export const tilde = (p) => (p.startsWith(`${HOME}/`) ? `~${p.slice(HOME.length)}` : p);

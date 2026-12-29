@@ -551,7 +551,8 @@ CREATE TABLE IF NOT EXISTS director_starts (
   cwd     TEXT NOT NULL,
   profile TEXT,
   prompt  TEXT,                            -- its first message, until that is typed
-  session TEXT                             -- once it is up
+  session TEXT,                            -- once it is up
+  provider TEXT DEFAULT 'claude-code'      -- whose; one kept by a tracker that did not say was Claude Code's
 );
 `;
 
@@ -573,6 +574,8 @@ function ensureSchema(d) {
   if (have === SCHEMA_VERSION || fresh) {
     const logged = !!d.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='sync_dirty'").get();
     d.exec(SCHEMA);
+    // Added without a new version, which would have every machine sync from the start again.
+    if (!d.prepare("SELECT 1 FROM pragma_table_info('director_starts') WHERE name = 'provider'").get()) d.exec("ALTER TABLE director_starts ADD COLUMN provider TEXT DEFAULT 'claude-code'");
     // An index from before syncing existed has sessions and accounts no change
     // was ever logged for; log them all once, so a peer's first sync gets them.
     if (!logged) {

@@ -7,7 +7,8 @@ import path from 'node:path';
 process.env.CLAUDE_TRACKER_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-slack-unit-'));
 test.after(() => fs.rmSync(process.env.CLAUDE_TRACKER_DIR, { recursive: true, force: true }));
 const { toMrkdwn, split, fromSlack, escape, readMessage } = await import('../src/slack.js');
-const { screenOptions, screenDialog, inputBox, parseKeys, readEntry, toolSummary, resolveDir, onePerSession } = await import('../src/panes.js');
+const { parseKeys, resolveDir } = await import('../src/panes.js');
+const { screenOptions, screenDialog, inputBox, readEntry, toolSummary, onePerSession } = await import('../src/providers/claude.js');
 const { toolsLine, parseControl } = await import('../src/bridge.js');
 
 /* Screens as Claude Code 2.1.312 drew them, captured from a real session. */

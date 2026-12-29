@@ -4,22 +4,24 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { db } from './db.js';
-import { DATA_DIR, discoverProfiles, ensureDataDir, HOME, registryEntry } from './paths.js';
+import { DATA_DIR, ensureDataDir, HOME } from './paths.js';
+import { DRIVEN, driverOf, toStart } from './providers/index.js';
+import { stripAnsi } from './providers/util.js';
 
 /**
- * The Claude Code sessions running in tmux panes on this machine: what each one
+ * The agents' sessions running in tmux panes on this machine: what each one
  * says, and a way to type into it.
  *
- * Claude Code registers every running process in its profile's `sessions/`
- * directory, with the tmux pane it was started in and whether it is busy, idle,
- * or waiting on the person at the keyboard - a permission prompt, a question, a
- * dialog. Its transcript has everything said either way. So a session can be
+ * Each provider (providers/index.js, `session`) says which of its sessions run,
+ * in which pane, and whether each is busy, idle, or waiting on the person at the
+ * keyboard - a permission prompt, a question, a dialog - and reads its
+ * transcript, which has everything said either way. So a session can be
  * followed without touching it, and driven exactly as from its keyboard: keys
  * typed into the pane run slash commands, answer prompts and interrupt turns,
  * which nothing else that reaches a running session can do.
  *
- * Keys are only ever sent to a pane whose foreground program is the Claude
- * process expected there. If Claude has exited, the pane is a shell, and text
+ * Keys are only ever sent to a pane whose foreground program is the agent's
+ * process expected there. If it has exited, the pane is a shell, and text
  * typed into it would run as a command. Ctrl-C is never sent: two of them close
  * Claude Code, and the first only arms the second.
  */
@@ -190,296 +192,8 @@ async function panesOf(socket) {
 }
 
 const SHELLS = new Set(['bash', 'zsh', 'sh', 'dash', 'fish', 'ksh', 'tcsh', 'csh']);
-const isPrint = (args) => / (-p|--print)( |$)/.test(` ${args} `);
-
-// Looking for profiles walks the home directory; once a tick is too often.
-let profiles = null, profilesAt = 0;
-function profilesNow(fresh = false) {
-  if (fresh || !profiles || Date.now() - profilesAt > 30_000) { profiles = discoverProfiles(); profilesAt = Date.now(); }
-  return profiles;
-}
-
-/**
- * The live processes in every profile's session registry, once each. `fresh`
- * while a Claude just started has yet to show up: it may be the first ever to
- * run in its profile, which only now becomes one.
- */
-function registered(fresh = false) {
-  const byPid = new Map();
-  for (const profile of profilesNow(fresh)) {
-    let names = [];
-    try { names = fs.readdirSync(profile.sessionsDir); } catch { continue; }
-    for (const n of names) {
-      if (!n.endsWith('.json')) continue;
-      const s = registryEntry(path.join(profile.sessionsDir, n));
-      if (!s?.sessionId || !s.pid) continue;
-      try { process.kill(s.pid, 0); } catch (err) { if (err.code !== 'EPERM') continue; }
-      // A copied profile carries a copy of the registry; the newest entry is the live one.
-      const prev = byPid.get(s.pid);
-      if (!prev || (s.updatedAt ?? 0) > (prev.s.updatedAt ?? 0)) byPid.set(s.pid, { profile, s, file: path.join(profile.sessionsDir, n) });
-    }
-  }
-  return onePerSession(byPid);
-}
-
-/**
- * One process per session. A Claude suspended with ^Z stays alive and registered,
- * and the `claude --continue` started after it names the same session: listed
- * twice, it reads as two sessions and a reader keyed by session id refuses the list.
- * The one that wrote its entry last is the one in use.
- */
-export function onePerSession(byPid) {
-  const at = (s) => s.updatedAt ?? s.startedAt ?? 0;
-  const best = new Map();
-  for (const [pid, e] of byPid) {
-    const was = best.get(e.s.sessionId);
-    if (!was || at(e.s) > at(was[1].s) || (at(e.s) === at(was[1].s) && (e.s.startedAt ?? 0) > (was[1].s.startedAt ?? 0)))
-      best.set(e.s.sessionId, [pid, e]);
-  }
-  return new Map(best.values());
-}
-
-/** Where a session's transcript is: under its launch directory's slug, or wherever it is. */
-function transcriptOf(profile, sessionId, cwd) {
-  const name = `${sessionId}.jsonl`;
-  if (cwd) {
-    const p = path.join(profile.projectsDir, cwd.replace(/[^a-zA-Z0-9]/g, '-'), name);
-    if (fs.existsSync(p)) return p;
-  }
-  let slugs = [];
-  try { slugs = fs.readdirSync(profile.projectsDir); } catch { return null; }
-  for (const slug of slugs) {
-    const p = path.join(profile.projectsDir, slug, name);
-    if (fs.existsSync(p)) return p;
-  }
-  return null;
-}
-
-/* --- what a transcript says ------------------------------------------------- */
-
-const short = (s, n) => { s = String(s ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
-// eslint-disable-next-line no-control-regex
-const stripAnsi = (s) => String(s).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '');
-
-/** One tool call, as a few words: what it did and to what. */
-export function toolSummary(block, cwd = null) {
-  const i = block.input ?? {};
-  const file = (p) => {
-    if (!p) return '';
-    const rel = cwd && p.startsWith(cwd + path.sep) ? p.slice(cwd.length + 1) : p;
-    return rel.startsWith(HOME + path.sep) ? `~${rel.slice(HOME.length)}` : rel;
-  };
-  const name = String(block.name ?? '');
-  switch (name) {
-    case 'Bash': return { verb: 'ran', what: short(i.command, 120), note: i.description ? short(i.description, 80) : null };
-    case 'Edit': case 'MultiEdit': case 'Write': case 'NotebookEdit':
-      return { verb: 'edited', what: file(i.file_path ?? i.notebook_path) };
-    case 'Read': return { verb: 'read', what: file(i.file_path) };
-    case 'Grep': case 'Glob': return { verb: 'searched', what: short(i.pattern, 60) };
-    case 'WebFetch': return { verb: 'fetched', what: short(i.url, 80) };
-    case 'WebSearch': return { verb: 'searched the web for', what: short(i.query, 60) };
-    case 'Agent': case 'Task': return { verb: 'started agent', what: short(i.description ?? i.subagent_type, 60) };
-    case 'Skill': return { verb: 'used skill', what: short(i.skill, 40) };
-    case 'TodoWrite': case 'TaskCreate': case 'TaskUpdate': case 'TaskList': case 'TaskGet': case 'ToolSearch': return null;
-    default: {
-      const m = name.match(/^mcp__(.+?)__(.+)$/);
-      return m ? { verb: 'used', what: `${m[2]} (${m[1]})` } : { verb: 'used', what: name };
-    }
-  }
-}
-
-/**
- * Why Claude Code stopped with an error of its own instead of an answer, as
- * it names it (`rate_limit`, `authentication_failed`, `server_error`, …), and
- * when a usage limit says it resets.
- */
-function failureOf(e) {
-  const resets = Number(e.quotaLimits?.resetsAt);
-  return { kind: String(e.error ?? 'error'), ...(resets > 0 ? { resetsAt: resets < 1e12 ? resets * 1000 : resets } : {}) };
-}
-
-/** The text of a user entry's content, or null for tool results. */
-function userText(content) {
-  if (typeof content === 'string') return content;
-  if (!Array.isArray(content) || content.some((b) => b?.type === 'tool_result')) return null;
-  return content.filter((b) => b?.type === 'text').map((b) => b.text).join('\n');
-}
-
-/**
- * What one transcript line adds to the conversation, as seen from outside:
- * what the person typed, what Claude wrote, and what it did in between. Tool
- * calls are held in `state.tools` until the next thing Claude writes, which
- * carries them. Subagents' turns, injected context and other sessions'
- * messages are left out - they are not the conversation.
- */
-export function readEntry(e, state) {
-  const out = [];
-  if (!e || e.isSidechain) return out;
-  // Where it works now: sessions restored from a shell in ~ carry on wherever they cd'd.
-  if (e.cwd) state.cwd = e.cwd;
-  // A title the person gave it outranks the one Claude Code made up.
-  if (e.type === 'ai-title' && e.aiTitle) { if (!state.named) state.title = e.aiTitle; return out; }
-  if (e.type === 'custom-title' && e.customTitle) { state.title = e.customTitle; state.named = true; return out; }
-  const at = Date.parse(e.timestamp) || Date.now();
-  // A message the person sent while Claude worked, handed to it mid-turn.
-  if (e.type === 'attachment' && e.attachment?.type === 'queued_command' && e.attachment.commandMode === 'prompt') {
-    const p = e.attachment.prompt;
-    const text = typeof p === 'string' ? p : Array.isArray(p) ? p.filter((b) => b?.type === 'text').map((b) => b.text).join('\n') : '';
-    const origin = e.attachment.origin ?? e.origin;
-    if (text && (origin ? origin.kind === 'human' : !/^\s*</.test(text))) out.push({ kind: 'midturn', text, at, uuid: e.uuid });
-    return out;
-  }
-  if (e.type === 'user') {
-    const text = userText(e.message?.content);
-    if (text == null || e.isMeta || e.isCompactSummary) return out;
-    if (/^\[Request interrupted by user/.test(text)) {
-      out.push({ kind: 'note', text: 'interrupted', at, uuid: e.uuid });
-      return out;
-    }
-    const cmd = text.match(/<command-name>([^<]*)<\/command-name>/);
-    if (cmd) {
-      const args = text.match(/<command-args>([^<]*)<\/command-args>/)?.[1]?.trim();
-      out.push({ kind: 'prompt', text: `${cmd[1].trim()}${args ? ` ${args}` : ''}`, command: true, at, uuid: e.uuid });
-      return out;
-    }
-    const stdout = text.match(/<local-command-stdout>([\s\S]*?)<\/local-command-stdout>/);
-    if (stdout) {
-      // Clipped with its lines kept: command output is often a table.
-      const t = stripAnsi(stdout[1]).replace(/[ \t]+$/gm, '').trim();
-      if (t) out.push({ kind: 'note', text: t.length > 1500 ? `${t.slice(0, 1499)}…` : t, at, uuid: e.uuid });
-      return out;
-    }
-    // Only what a person typed. Newer versions say where each prompt came from,
-    // and once a transcript has said so, a prompt that does not is something
-    // injected. Older ones are told apart by how injected text is worded.
-    if (e.origin || e.promptSource) state.origins = true;
-    const human = e.origin ? e.origin.kind === 'human'
-      : e.promptSource ? e.promptSource === 'typed' || e.promptSource === 'queued'
-        : !state.origins && !/^\s*</.test(text) && !/^(Caveat:|Another Claude session sent a message)/.test(text);
-    if (!human) return out;
-    state.tools = [];
-    state.turnTools = 0;
-    state.lastTool = null;
-    state.said = null;
-    out.push({ kind: 'prompt', text, at, uuid: e.uuid, queued: e.promptSource === 'queued' });
-    return out;
-  }
-  if (e.type === 'assistant') {
-    for (const b of Array.isArray(e.message?.content) ? e.message.content : []) {
-      if (b?.type === 'text' && b.text?.trim()) {
-        out.push({ kind: 'text', text: b.text, tools: state.tools ?? [], at, uuid: e.uuid, error: !!e.isApiErrorMessage, ...(e.isApiErrorMessage ? { failure: failureOf(e) } : {}) });
-        state.tools = [];
-        state.said = short(b.text.split('\n').find((l) => l.trim()) ?? '', 160);
-      } else if (b?.type === 'tool_use') {
-        const t = toolSummary(b, e.cwd);
-        state.turnTools = (state.turnTools ?? 0) + 1;
-        if (t) { (state.tools ??= []).push(t); state.lastTool = t; }
-      }
-    }
-  }
-  return out;
-}
-
-/* --- the screen ------------------------------------------------------------- */
-
-const RULE = /^\s*[─━▔▁╌┄═-]{8,}\s*$/;
-
-/**
- * The choices a dialog on screen offers, and the keys that pick each one.
- * Numbered menus take the number; a cursor menu (`❯` beside one line) takes
- * arrow presses and Enter. Only the part below the last horizontal rule is
- * read: above it is the conversation, where `❯` marks things already said.
- */
-export function screenOptions(screen) {
-  const lines = screen.split('\n');
-  let start = 0;
-  for (let i = lines.length - 1; i >= 0; i--) if (RULE.test(lines[i])) { start = i + 1; break; }
-  const region = lines.slice(start);
-  const numbered = [];
-  for (const l of region) {
-    // A menu longer than the screen marks where it scrolls with an arrow.
-    const m = l.match(/^\s*(?:[❯›>↓↑]\s*)?(\d{1,2})\.\s+(.+?)\s*$/);
-    if (!m) continue;
-    const n = Number(m[1]);
-    if (n === 1 && numbered.length) numbered.length = 0;    // a second menu starts: keep the later one
-    if (n !== numbered.length + 1) continue;
-    numbered.push({ label: short(m[2].replace(/\s{2,}/g, ' · '), 70), keys: n <= 9 ? [String(n)] : null });
-  }
-  if (numbered.length >= 2) {
-    // Past 9, pick by moving the cursor there.
-    const cur = region.findIndex((l) => /^\s*[❯›]\s*\d/.test(l));
-    const curN = cur >= 0 ? Number(region[cur].match(/(\d+)\./)[1]) : 1;
-    return numbered.map((o, i) => o.keys ? o : { ...o, keys: [...Array(Math.abs(i + 1 - curN)).fill(i + 1 > curN ? 'Down' : 'Up'), 'Enter'] });
-  }
-  const at = region.findIndex((l) => /^\s*❯ \S/.test(l));
-  if (at < 0) return [];
-  const col = region[at].indexOf('❯') + 2;
-  const sibling = (l) => l.length > col && /^\s*$/.test(l.slice(0, col)) && l[col] !== ' ';
-  let first = at, last = at;
-  while (first > 0 && sibling(region[first - 1])) first--;
-  while (last < region.length - 1 && sibling(region[last + 1])) last++;
-  if (last === first) return [];
-  const out = [];
-  for (let i = first; i <= last; i++) {
-    const d = i - at;
-    out.push({ label: short(region[i].slice(col), 70), keys: [...Array(Math.abs(d)).fill(d > 0 ? 'Down' : 'Up'), 'Enter'] });
-  }
-  return out;
-}
-
-const SOLID = /^\s*[─━▔═]{8,}\s*$/;
-const DASHED = /^\s*[╌┄-]{8,}\s*$/;
-const HINT = /(Esc to |Enter to |Tab to |to navigate|to adjust|this session only|ctrl\+\w to|^Tip: )/i;
-
-/**
- * The dialog on screen as a person would read it out: its title, what it is
- * about, and the question - without its choices (they are buttons), the key
- * hints, or the conversation above it. Lines between dashed rules, where Claude
- * Code shows the command or file in question, are marked as code.
- */
-export function screenDialog(screen) {
-  const lines = screen.split('\n');
-  let start = -1;
-  for (let i = lines.length - 1; i >= 0; i--) if (SOLID.test(lines[i])) { start = i + 1; break; }
-  if (start < 0) return null;
-  const labels = screenOptions(screen).map((o) => o.label.replace(/…$/, ''));
-  const isOption = (l) => /^[❯›>↓↑]?\s*\d{1,2}\.\s/.test(l) || /^❯\s/.test(l)
-    || labels.some((x) => x && l.replace(/\s{2,}/g, ' · ').startsWith(x));
-  const out = [];
-  let code = false;
-  for (const raw of lines.slice(start)) {
-    if (DASHED.test(raw)) { code = !code; continue; }
-    const l = raw.trim();
-    if (!l || isOption(l) || HINT.test(l)) continue;
-    out.push({ text: short(l, 300), code });
-  }
-  if (!out.length) return null;
-  return { title: out[0].text, body: out.slice(1, 12) };
-}
-
-/**
- * What is in Claude Code's input box, from a capture with its colours: the
- * lines from the `❯` prompt down to the rule under it. A dim line straight
- * after the prompt is the placeholder, not something typed.
- */
 /** How long a typed message's box has to empty before it is said not to have gone. */
 const SENT_WITHIN_MS = 4000;
-
-export function inputBox(rawScreen) {
-  const lines = rawScreen.split('\n');
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const plain = stripAnsi(lines[i]);
-    if (!/^[❯!] /.test(plain)) continue;
-    const text = [plain.slice(2)];
-    let j = i + 1;
-    for (; j < lines.length && !RULE.test(stripAnsi(lines[j])); j++) text.push(stripAnsi(lines[j]).replace(/^ {2}/, ''));
-    if (j >= lines.length) continue;   // not the box: the box has its rule below it
-    const after = lines[i].slice(lines[i].indexOf(' ') + 1);
-    if (/^(\x1b\[[0-9;]*m)*\x1b\[2m/.test(after) && text.length === 1) return { text: '' };  // eslint-disable-line no-control-regex
-    return { text: text.join('\n').replace(/\s+$/, '') };
-  }
-  return null;
-}
 
 /* --- driving a pane ----------------------------------------------------------- */
 
@@ -592,11 +306,18 @@ export function resolveDir(dir, workDirs = []) {
   throw new Error(roots.length ? `no folder called ${dir} in ${[...new Set(roots.filter(isDir).map(tildeOf))].join(', ') || '~'}, or in ~` : `${tildeOf(inHome)} does not exist`);
 }
 
+/** Every provider's running sessions: pid -> { provider, agent, s }, `s` as its `running` tells it. */
+function registered(fresh = false) {
+  const out = new Map();
+  for (const p of DRIVEN) for (const [pid, s] of p.session.running(fresh)) out.set(pid, { provider: p.id, agent: p.session, s });
+  return out;
+}
+
 export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst = () => {} } = {}) {
   const live = new Map();       // pid -> session as last seen
   const reads = new Map();      // session id -> { path, offset, partial, state }
   const launched = new Map();   // pane id -> { prompt, at }: to type once Claude is up there
-  const made = new Map();       // pane id -> when this made it: only those may be closed with Claude still in them
+  const made = new Map();       // pane id -> { at, provider } of those this made: only they may be closed with the agent still in them
   const unseen = new Set();     // sessions first seen before they had a transcript
   const watching = Date.now();
   let placedAt = 0, placing = null, places = new Map();
@@ -616,9 +337,9 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
     const out = new Map();
     for (const e of entries) {
       const p = procs.get(e.s.pid);
-      // A process with no terminal is a `claude -p` run, wherever it registered.
-      if (!p?.tty || isPrint(p.args)) continue;
-      const pane = typeof e.s.tmux === 'string' ? e.s.tmux.match(/(%\d+)$/)?.[1] : null;
+      // A process with no terminal is a run with no one at it, wherever it registered.
+      if (!p?.tty || e.agent.headless(p.args)) continue;
+      const { pane } = e.s;
       let where = { tty: p.tty, controllable: false, why: 'not in tmux' };
       if (pane) {
         const socket = await tmuxSocket(e.s.pid);
@@ -641,10 +362,10 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
   function session(e, where) {
     const r = reads.get(e.s.sessionId);
     return {
-      sessionId: e.s.sessionId, pid: e.s.pid, cwd: r?.state.cwd ?? e.s.cwd ?? null, home: e.s.cwd ?? null, name: e.s.name ?? null,
-      title: r?.state.title ?? null, profile: e.profile.name,
-      status: e.s.status ?? null, waitingFor: e.s.status === 'waiting' ? e.s.waitingFor ?? 'input' : null,
-      statusAt: e.s.statusUpdatedAt ?? e.s.updatedAt ?? null, startedAt: e.s.startedAt ?? null, version: e.s.version ?? null,
+      provider: e.provider, sessionId: e.s.sessionId, pid: e.s.pid, cwd: r?.state.cwd ?? e.s.cwd, home: e.s.cwd, name: e.s.name,
+      title: r?.state.title ?? null, profile: e.s.profile,
+      status: e.s.status, waitingFor: e.s.waitingFor,
+      statusAt: e.s.statusAt, startedAt: e.s.startedAt, version: e.s.version,
       tmux: where.tmux ?? null, target: where.target ?? null, pane: where.pane ?? null, socket: where.socket ?? null,
       controllable: where.controllable, why: where.why,
       turnTools: r?.state.turnTools ?? 0, lastTool: r?.state.lastTool ?? null, said: r?.state.said ?? null,
@@ -656,7 +377,7 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
    * conversation it resumed? A new one is read from its start; an old one
    * shows only its last exchange, for context.
    */
-  function begunNow(p, s) {
+  function begunNow(p, { agent, s }) {
     if (unseen.has(s.sessionId)) return true;   // it had none when the session was first seen
     let head = '';
     try {
@@ -667,7 +388,7 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
     // history, however recently the process itself started.
     for (const line of head.split('\n').slice(0, 20)) {
       let t;
-      try { t = Date.parse(JSON.parse(line).timestamp); } catch { continue; }
+      try { t = agent.when(JSON.parse(line)); } catch { continue; }
       if (t) return t >= watching && t >= (s.startedAt ?? Infinity) - 60_000;
     }
     return false;
@@ -677,33 +398,29 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
    * What a transcript said of itself before `end` - its title, and the folder
    * it works in. A read resumed from where it left off starts after both.
    */
-  function lookBack(p, end, state) {
+  function lookBack(agent, p, end, state) {
     const start = Math.max(0, end - BACKFILL_BYTES);
     let text = '';
     try {
       const fd = fs.openSync(p, 'r');
       try { const b = Buffer.alloc(end - start); text = b.subarray(0, fs.readSync(fd, b, 0, b.length, start)).toString('utf8'); } finally { fs.closeSync(fd); }
     } catch { return; }
-    for (const line of text.split('\n')) {
-      if (!/"type":"(ai|custom)-title"/.test(line)) continue;
-      try { readEntry(JSON.parse(line), state); } catch { /* cut through at the start */ }
-    }
-    const cwd = [...text.matchAll(/"cwd":"((?:[^"\\]|\\.)*)"/g)].at(-1)?.[1];
-    if (cwd) try { state.cwd = JSON.parse(`"${cwd}"`); } catch { /* keep the registry's */ }
+    agent.before(text, state);
   }
 
   /** Read what a session's transcript gained, as conversation items. */
-  function read(s, profile) {
+  function read(e) {
+    const { agent, provider, s } = e;
     let r = reads.get(s.sessionId);
     if (!r) {
-      const p = transcriptOf(profile, s.sessionId, s.cwd);
+      const p = agent.transcript(s, s.cwd);
       if (!p) { unseen.add(s.sessionId); return []; }
       const saved = getRead.get(s.sessionId);
-      r = { path: p, offset: 0, partial: '', state: { tools: [], turnTools: 0, title: null }, backfill: false };
+      r = { provider, path: p, offset: 0, partial: '', state: { tools: [], turnTools: 0, title: null }, backfill: false };
       let size = 0;
       try { size = fs.statSync(p).size; } catch { return []; }
-      if (saved?.path === p && saved.offset <= size) { r.offset = saved.offset; lookBack(p, r.offset, r.state); }
-      else if (!begunNow(p, s)) { r.offset = Math.max(0, size - BACKFILL_BYTES); r.backfill = true; }
+      if (saved?.path === p && saved.offset <= size) { r.offset = saved.offset; lookBack(agent, p, r.offset, r.state); }
+      else if (!begunNow(p, e)) { r.offset = Math.max(0, size - BACKFILL_BYTES); r.backfill = true; }
       unseen.delete(s.sessionId);
       if (size - r.offset > CATCH_UP_BYTES) { r.offset = size - BACKFILL_BYTES; r.skipped = true; }
       // Start on a line boundary, and know the title from before it.
@@ -731,9 +448,9 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
     let items = [];
     for (const line of lines) {
       if (!line.startsWith('{')) continue;
-      let e;
-      try { e = JSON.parse(line); } catch { continue; }
-      items.push(...readEntry(e, r.state));
+      let entry;
+      try { entry = JSON.parse(line); } catch { continue; }
+      items.push(...agent.read(entry, r.state));
     }
     dirty.add(s.sessionId);
     if (r.backfill) {
@@ -763,7 +480,7 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
     if (ticking || stopped) return;
     ticking = true;
     try {
-      const entries = registered([...made.keys()].some((p) => ![...live.values()].some((x) => x.pane === p) && Date.now() - made.get(p) < 2 * 60_000));
+      const entries = registered([...made.keys()].some((p) => ![...live.values()].some((x) => x.pane === p) && Date.now() - made.get(p).at < 2 * 60_000));
       const pids = [...entries.keys()].sort().join(',');
       if (pids !== placing || Date.now() - placedAt > PLACE_MS) {
         places = await place([...entries.values()]);
@@ -774,7 +491,7 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
       for (const [pid, e] of entries) {
         const where = places.get(pid);
         if (!where) continue;
-        const items = read(e.s, e.profile);
+        const items = read(e);
         const prev = live.get(pid);
         const s = session(e, where);
         // A turn that ended on tool calls, with nothing written after them.
@@ -848,14 +565,16 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
   const capture = (s, colours = false) => captured(s.socket, s.pane, colours);
   const literal = (socket, pane, text) => tmux(socket, typing(pane, [{ text }]));
 
+  const agentOf = (s) => driverOf(s.provider);
+
   /** Empty the input box without pressing anything that could interrupt or exit. */
   async function clearInput(s) {
     let was = null;
     for (let round = 0; round < 12; round++) {
-      const box = inputBox(await capture(s, true));
+      const box = agentOf(s).inputBox(await capture(s, true));
       if (!box?.text) return was;
       was ??= box.text;
-      await send(s, ['C-e', 'C-u', 'BSpace', 'Delete']);
+      await send(s, agentOf(s).clearKeys);
       await sleep(120);
     }
     throw new Error('its input box has text in it that would not clear');
@@ -893,7 +612,7 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
     const until = Date.now() + within;
     await sleep(400);
     for (;;) {
-      const box = inputBox(await capture(s, true).catch(() => ''));
+      const box = agentOf(s).inputBox(await capture(s, true).catch(() => ''));
       if (!box?.text) return true;
       if (Date.now() >= until) return false;
       await sleep(250);
@@ -901,13 +620,14 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
   }
 
   /**
-   * Start Claude in a new tmux session in `dir`, through a shell, so whatever
-   * the shell sets up for `claude` applies. A prompt is typed once it is ready.
+   * Start a provider's agent in a new tmux session in `dir`, through a shell, so
+   * whatever the shell sets up for its command applies. A prompt is typed once it is ready.
    */
-  async function launch({ dir, prompt, name: wanted = null, model = null, env = null, command = process.env.CLAUDE_TRACKER_LAUNCH || 'claude', tag = null, socket: on }) {
+  async function launch({ dir, provider = null, prompt, name: wanted = null, model = null, skipPermissions = false, env = null, tag = null, socket: on }) {
+    const { id, session: agent } = toStart(provider);
     // Typed into a shell: a model is a bare name, nothing else.
     if (model != null && !/^[A-Za-z0-9._[\]-]{1,64}$/.test(model)) throw new Error(`${model} is not a model name`);
-    let typed = model ? `${command} --model ${model}` : command;
+    let typed = agent.start({ model, skipPermissions });
     if (env && Object.keys(env).length) typed = withEnv(env, typed);
     const full = resolveDir(dir, [...live.values()].map((s) => s.cwd));
     let st;
@@ -917,7 +637,7 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
     const socket = on !== undefined ? on : [...live.values()].find((s) => s.pane)?.socket ?? null;
     let names = new Set();
     try { names = new Set((await tmux(socket, ['list-sessions', '-F', '#{session_name}'])).split('\n')); } catch { /* no server yet */ }
-    const base = String(wanted ?? path.basename(full)).replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 40) || 'claude';
+    const base = String(wanted ?? path.basename(full)).replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 40) || agent.program;
     let name = base;
     for (let i = 2; names.has(name); i++) name = `${base}-${i}`;
     const pane = (await tmux(socket, ['new-session', '-d', '-s', name, '-c', full, '-P', '-F', '#{pane_id}',
@@ -927,9 +647,9 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
     await literal(socket, pane, typed);
     await tmux(socket, ['send-keys', '-t', pane, 'Enter']);
     if (prompt?.trim()) launched.set(pane, { prompt, at: Date.now() });
-    made.set(pane, Date.now());
-    for (const [p, at] of made) if (Date.now() - at > 15 * 60_000) made.delete(p);
-    return { tmux: name, pane, socket, dir: full };
+    made.set(pane, { at: Date.now(), provider: id });
+    for (const [p, m] of made) if (Date.now() - m.at > 15 * 60_000) made.delete(p);
+    return { provider: id, tmux: name, pane, socket, dir: full };
   }
 
   /**
@@ -954,7 +674,7 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
   }
 
   /**
-   * Close a tmux session Claude has exited from: only when its one pane is
+   * Close a tmux session its agent has exited from: only when its one pane is
    * back at a shell, so nothing running there is ended with it, and no one
    * has it open to look at.
    */
@@ -962,7 +682,7 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
     const p = (await panesOf(socket)).get(pane);
     if (!p) return { closed: false };
     if (p.attached) return { closed: false, why: 'someone has it open' };
-    // Claude still in it, stopped on a first question: only in a pane this just made, before it began.
+    // The agent still in it, stopped on a first question: only in a pane this just made, before it began.
     const fresh = force && made.has(pane) && ![...live.values()].some((s) => s.pane === pane);
     if (!SHELLS.has(p.command) && !fresh) throw new Error(`left open: ${p.command} is running in it`);
     const panes = [...(await panesOf(socket)).values()].filter((x) => x.session === p.session);
@@ -972,15 +692,15 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
   }
 
   /**
-   * A pane Claude was just launched in, before it has registered: its screen,
+   * A pane an agent was just launched in, before it has registered: its screen,
    * or keys for its first dialog. `any`: its screen whatever runs there, and
-   * whether that is a shell - Claude ended before it began.
+   * whether that is a shell - the agent ended before it began.
    */
-  async function earlyPane({ pane, socket, any = false }, keys) {
+  async function earlyPane({ pane, socket, any = false }, agent, keys) {
     const panes = await panesOf(socket);
     const p = panes.get(pane);
     if (!p) throw new Error('that tmux session is gone');
-    if (p.command !== 'claude' && (keys || !any)) throw new Error(`Claude is not running there (${p.command})`);
+    if (p.command !== agent.program && (keys || !any)) throw new Error(`${agent.who} is not running there (${p.command})`);
     if (keys) await tmux(socket, ['send-keys', '-t', pane, '--', ...keys]);
     return { text: await tmux(socket, ['capture-pane', '-p', '-t', pane]), shell: SHELLS.has(p.command) };
   }
@@ -995,12 +715,12 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
     const raw = ansi ? stripAnsi(drawn) : drawn;
     const text = raw.replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trimEnd();
     const waiting = s.status === 'waiting' || !s.status;
-    return { text, options: waiting ? screenOptions(text) : [], dialog: waiting ? screenDialog(text) : null, ...(ansi ? { ansi: drawn.replace(/\n$/, '') } : {}) };
+    return { text, options: waiting ? agentOf(s).options(text) : [], dialog: waiting ? agentOf(s).dialog(text) : null, ...(ansi ? { ansi: drawn.replace(/\n$/, '') } : {}) };
   }
 
   return {
-    /** Where a session's transcript is, once it has been read. */
-    transcript: (id) => reads.get(id)?.path ?? null,
+    /** Where a session's transcript is and whose, { path, provider }, once it has been read. */
+    transcript: (id) => { const r = reads.get(id); return r ? { path: r.path, provider: r.provider } : null; },
     /** Every session, or null before the first look: an empty list would say they had all ended. */
     sessions: () => (looked ? [...live.values()] : null),
     /** Do something to a session (or a just-launched pane); resolves to what happened. */
@@ -1017,15 +737,16 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
       }
       // One started before the tracker was, taken up again as if this had made it.
       if (op.op === 'adopt') {
-        made.set(op.pane, op.at);
+        made.set(op.pane, { at: op.at, provider: op.provider });
         if (op.prompt) launched.set(op.pane, { prompt: op.prompt, at: Date.now() });
         return {};
       }
       if (op.op === 'early') {
-        const { text: raw, shell } = await earlyPane(op, op.keys ? parseKeys(op.keys) : null);
+        const agent = driverOf(op.provider ?? made.get(op.pane)?.provider);
+        const { text: raw, shell } = await earlyPane(op, agent, op.keys ? parseKeys(op.keys) : null);
         const text = raw.replace(/[ \t]+$/gm, '').trimEnd();
         if (shell) return { screen: { text, options: [], dialog: null }, shell };
-        return { screen: { text, options: screenOptions(text), dialog: screenDialog(text) }, shell };
+        return { screen: { text, options: agent.options(text), dialog: agent.dialog(text) }, shell };
       }
       if (op.op === 'screen') return { screen: await screen(seen(op.sessionId), !!op.ansi) };
       const s = await check(op.sessionId);

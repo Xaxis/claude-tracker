@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import { db } from './db.js';
-import { readEntry } from './panes.js';
 
 /**
  * A session's turns, from its transcript: where each one starts, by byte, and
@@ -24,55 +23,15 @@ const KEEP_DONE = 64;          // finished turns kept summed up, per session
 const KEEP_IDLE_MS = 3600e3;   // a session not asked about for this long is forgotten (the database keeps its index)
 const SAVE_MS = 30_000;        // how often a growing index is written back, when no turn has started since
 
-const HEAD = 1024;
-const OPEN = Buffer.from('{"type":"');
-const OPEN_USER = Buffer.from('{"type":"user"');
-const OPEN_ASSISTANT = Buffer.from('{"type":"assistant"');
-const ATTACHMENT = Buffer.from('"attachment":{');
-const MESSAGE = Buffer.from('"message":{');
-const USER = Buffer.from('"type":"user"');
-const RESULT = Buffer.from('"type":"tool_result"');
-
-const at0 = (buf, from, end, prefix) => end - from >= prefix.length && buf.compare(prefix, 0, prefix.length, from, from + prefix.length) === 0;
-const find = (buf, needle, from, end) => { const i = buf.subarray(from, end).indexOf(needle); return i < 0 ? -1 : from + i; };
-
-/**
- * Whether a transcript line can matter to a turn: a user entry that is not a
- * tool result (a prompt, a command, an interruption) and, with `all`, an
- * assistant entry. Decided from the line's first bytes where they settle it -
- * Claude Code's own records (`{"type":"data-flow-records"`, …) and attachments
- * (reminders, snapshots) are most of a long transcript's bytes - and otherwise
- * from the whole line, as before. A line let through is parsed and read for
- * what it is; one held back is never anything a turn is made of.
- */
-export function wanted(buf, from, end, all = false) {
-  if (buf[from] !== 0x7b) return false;
-  const head = Math.min(end, from + HEAD);
-  let user;
-  if (at0(buf, from, end, OPEN)) {
-    if (at0(buf, from, end, OPEN_USER)) user = true;
-    else return all && at0(buf, from, end, OPEN_ASSISTANT);
-  } else {
-    const att = find(buf, ATTACHMENT, from, head);
-    if (att >= 0) {
-      const msg = find(buf, MESSAGE, from, head);
-      if (msg < 0 || att < msg) return false;
-    }
-    user = find(buf, USER, from, head) >= 0 || find(buf, USER, from, end) >= 0;
-  }
-  if (!user) return all;
-  return find(buf, RESULT, from, head) < 0 && find(buf, RESULT, from, end) < 0;
-}
-
 const pause = () => new Promise((r) => setImmediate(r));
 
 /**
  * Each wanted entry of a transcript between two byte offsets, with where it
  * starts, `slice` bytes at a time with a pause between; resolves to where the
  * last whole line ended. A line longer than a slice - a huge tool result - is
- * stepped over unread.
+ * stepped over unread. `agent` says which lines are wanted.
  */
-export async function scan(file, from, to, fn, { all = false, slice = SLICE_BYTES } = {}) {
+export async function scan(file, from, to, fn, { agent, all = false, slice = SLICE_BYTES }) {
   if (to <= from) return from;
   const fd = fs.openSync(file, 'r');
   const buf = Buffer.allocUnsafe(Math.min(slice, Math.max(65536, to - from)));
@@ -94,7 +53,7 @@ export async function scan(file, from, to, fn, { all = false, slice = SLICE_BYTE
       if (skipping) { at = buf.indexOf(10) + 1; skipping = false; }
       while (at <= end) {
         const nl = buf.indexOf(10, at);
-        if (wanted(buf, at, nl, all)) {
+        if (agent.turnLine(buf, at, nl, all)) {
           let e;
           try { e = JSON.parse(buf.toString('utf8', at, nl)); } catch { e = null; /* not a whole entry */ }
           if (e) fn(e, pos + at);
@@ -108,12 +67,12 @@ export async function scan(file, from, to, fn, { all = false, slice = SLICE_BYTE
 }
 
 /** A turn's summary, from its entries in order. */
-function summing(n, origins) {
+function summing(agent, n, origins) {
   const state = { origins };
   const turn = { n, at: null, prompt: null, answer: null, tools: [] };
   return {
     add(e) {
-      for (const it of readEntry(e, state)) {
+      for (const it of agent.read(e, state)) {
         if (it.kind === 'prompt' && !it.command && turn.prompt == null) { turn.prompt = it.text; turn.at = it.at; }
         else if (it.kind === 'text') {
           turn.answer = it.text; turn.tools.push(...it.tools);
@@ -128,8 +87,9 @@ function summing(n, origins) {
 }
 
 /**
- * The turns of every session asked about. `index(id, path)` brings a session's
- * index up to its transcript as it is now; `read(t, from, limit)` sums up turns
+ * The turns of every session asked about. `index(id, path, agent)` brings a
+ * session's index up to its transcript as it is now, read as its provider's
+ * `session` (providers/index.js) reads it; `read(t, from, limit)` sums up turns
  * `from` (0-based) on, at most `limit` of them. Both resolve once their reading
  * is done, and a session's reads are done one at a time, in the order asked.
  */
@@ -143,8 +103,8 @@ export function startTurns({ slice = SLICE_BYTES } = {}) {
   };
   const all = new Map();   // session id -> its index
 
-  function load(id, file) {
-    const t = { id, path: file, ino: null, scanned: 0, starts: [], state: {}, done: new Map(), open: null, chain: Promise.resolve(), savedAt: 0, saved: 0, used: Date.now() };
+  function load(id, file, agent) {
+    const t = { id, agent, path: file, ino: null, scanned: 0, starts: [], state: {}, done: new Map(), open: null, chain: Promise.resolve(), savedAt: 0, saved: 0, used: Date.now() };
     try {
       const r = q.get.get(id);
       if (r?.path === file) {
@@ -176,8 +136,8 @@ export function startTurns({ slice = SLICE_BYTES } = {}) {
     t.ino = st.ino;
     if (st.size === t.scanned) return t;
     t.scanned = await scan(t.path, t.scanned, st.size, (e, at) => {
-      if (readEntry(e, t.state).some((i) => i.kind === 'prompt' && !i.command)) t.starts.push(at);
-    }, { slice });
+      if (t.agent.read(e, t.state).some((i) => i.kind === 'prompt' && !i.command)) t.starts.push(at);
+    }, { agent: t.agent, slice });
     save(t, t.starts.length !== t.saved);
     return t;
   }
@@ -191,10 +151,10 @@ export function startTurns({ slice = SLICE_BYTES } = {}) {
     const end = t.starts[i + 1] ?? t.scanned;
     let o = t.open?.i === i ? t.open : null;
     if (!o) {
-      o = { i, to: t.starts[i], sum: summing(i + 1, t.state.origins) };
+      o = { i, to: t.starts[i], sum: summing(t.agent, i + 1, t.state.origins) };
       if (last) t.open = o;
     }
-    o.to = await scan(t.path, o.to, end, (e) => o.sum.add(e), { all: true, slice });
+    o.to = await scan(t.path, o.to, end, (e) => o.sum.add(e), { agent: t.agent, all: true, slice });
     const turn = o.sum.get();
     if (!last) {
       if (t.open === o) t.open = null;
@@ -205,9 +165,9 @@ export function startTurns({ slice = SLICE_BYTES } = {}) {
   }
 
   return {
-    index(id, file) {
+    index(id, file, agent) {
       let t = all.get(id);
-      if (!t || t.path !== file) { t = load(id, file); all.set(id, t); }
+      if (!t || t.path !== file) { t = load(id, file, agent); all.set(id, t); }
       t.used = Date.now();
       for (const [k, x] of all) if (Date.now() - x.used > KEEP_IDLE_MS) all.delete(k);
       return serial(t, () => catchUp(t));

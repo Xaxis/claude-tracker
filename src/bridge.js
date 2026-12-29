@@ -3,6 +3,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { DATA_DIR, ensureDataDir } from './paths.js';
 import { db, getMeta, setMeta } from './db.js';
+import { parseKeys } from './panes.js';
+import { DRIVEN, driverOf, whoIs } from './providers/index.js';
 import { call, queue, socketMode, toMrkdwn, split, readMessage, escape, FATAL } from './slack.js';
 
 /**
@@ -223,7 +225,7 @@ export function startBridge({ info = () => null, usage = () => '', here = 'this 
       { type: 'context', elements: [{ type: 'mrkdwn', text: `${facts}${facts ? '\n' : ''}${how}` }] },
     ];
     if (!x.ended && s.controllable) {
-      blocks.push({ type: 'actions', elements: [button('Screen', 'ct:screen', x), button('Esc', 'ct:keys', x, ['esc']), menu(x)] });
+      blocks.push({ type: 'actions', elements: [button('Screen', 'ct:screen', x), ...stopButton(x), menu(x)] });
     } else if (!x.ended) {
       blocks.push({ type: 'actions', elements: [x.muted ? button('Unmute', 'ct:unmute', x) : button('Mute', 'ct:mute', x)] });
     }
@@ -231,17 +233,24 @@ export function startBridge({ info = () => null, usage = () => '', here = 'this 
     return { text: `${name}: ${word}`, blocks };
   }
 
-  /** Claude Code's slash commands worth a tap, and the thread's own settings. */
+  const agentOf = (x) => driverOf(x.s.provider);
+  /** The keys that stop it, as a button says them: Esc. */
+  const keysLabel = (x) => (agentOf(x)?.interruptKeys ?? []).map((k) => k[0].toUpperCase() + k.slice(1)).join(' ');
+  const stopButton = (x, style = null, extra = {}) => (agentOf(x) ? [button(keysLabel(x), 'ct:keys', x, agentOf(x).interruptKeys, style, extra)] : []);
+
+  /** Its own commands worth a tap, those it has, and the thread's settings. */
   function menu(x) {
+    const agent = agentOf(x);
+    const has = (name, text) => (agent?.command(name) ? [opt(text, name)] : []);
     const opt = (text, c) => ({ text: { type: 'plain_text', text }, value: JSON.stringify({ m: x.machine ?? null, s: x.s.sessionId, c }) });
     return {
       type: 'static_select', action_id: `ct:menu:${crypto.randomBytes(3).toString('hex')}`,
       placeholder: { type: 'plain_text', text: 'More…' },
       options: [
-        opt('Compact the conversation', 'compact'), opt('Switch model…', 'model'),
-        opt('Change permission mode', 'mode'), opt('Show context use', 'context'),
+        ...has('compact', 'Compact the conversation'), ...has('model', 'Switch model…'),
+        ...(agent?.mode ? [opt('Change permission mode', 'mode')] : []), ...has('context', 'Show context use'),
         x.muted ? opt('Unmute this thread', 'unmute') : opt('Mute this thread', 'mute'),
-        opt('Start over (/clear)…', 'clear'),
+        ...has('clear', `Start over (${agent?.command('clear')})…`),
       ],
     };
   }
@@ -331,7 +340,8 @@ export function startBridge({ info = () => null, usage = () => '', here = 'this 
       n.busy && `${EMOJI.busy} ${n.busy} working`,
       n.idle && `${EMOJI.idle} ${n.idle} idle`,
     ].filter(Boolean);
-    const blocks = [{ type: 'section', text: { type: 'mrkdwn', text: `*Claude sessions*${counts.length ? `   ${counts.join('   ')}` : ' · none running'}` } }];
+    const heading = DRIVEN.length === 1 ? `${DRIVEN[0].session.who} sessions` : 'Sessions';
+    const blocks = [{ type: 'section', text: { type: 'mrkdwn', text: `*${heading}*${counts.length ? `   ${counts.join('   ')}` : ' · none running'}` } }];
     const group = (title, list) => {
       if (!list.length) return;
       // A section holds 3000 characters; a long group takes several.
@@ -352,7 +362,7 @@ export function startBridge({ info = () => null, usage = () => '', here = 'this 
     const dl = dThread?.channel === cfg.channel ? link(dThread.channel, dThread.ts) : null;
     blocks.push(context(`Reply in a session's thread to talk to it · \`new <folder>\` starts one${dl ? ` · <${dl}|the director>` : ''} · \`help\` · updated ${at(Date.now())}`));
     const plainCounts = counts.map(plain).join(', ');
-    return { text: `Claude sessions: ${plainCounts || 'none running'}`, blocks };
+    return { text: `${heading}: ${plainCounts || 'none running'}`, blocks };
   }
 
   /** Bring the overview up to date, a moment from now: changes come in bursts. */
@@ -675,7 +685,7 @@ export function startBridge({ info = () => null, usage = () => '', here = 'this 
     if (x.s.controllable) {
       blocks.push({ type: 'actions', elements: [
         ...opts.map((o, n) => button(`${n + 1}. ${o.label}`, 'ct:keys', x, o.keys.map((k) => k.toLowerCase()), n === 0 ? 'primary' : null, { a: 1, l: `${n + 1}. ${o.label}` })),
-        button('Esc', 'ct:keys', x, ['esc'], null, { a: 1, l: 'Esc' }), button('Full screen', 'ct:screen', x),
+        ...stopButton(x, null, { a: 1, l: keysLabel(x) }), button('Full screen', 'ct:screen', x),
       ].slice(0, 25) });
       blocks.push(context(`or reply ${answers(opts)}`));
     }
@@ -853,7 +863,9 @@ export function startBridge({ info = () => null, usage = () => '', here = 'this 
           return meta(x, n ? `:wastebasket: threw away ${n} held message${n === 1 ? '' : 's'}` : 'nothing is held', 0);
         }
         if (cmd === 'esc' || cmd === 'stop' || cmd === 'interrupt') {
-          await press(x, ['esc'], 'Esc', via, true);
+          const agent = agentOf(x);
+          if (!agent) throw new Error('what stops it is not known here: `;keys` presses keys');
+          await press(x, agent.interruptKeys, keysLabel(x), via, true);
           return react(ev.channel, ev.ts, 'octagonal_sign');
         }
         if (cmd === 'keys' || cmd === 'key') {
@@ -926,6 +938,10 @@ export function startBridge({ info = () => null, usage = () => '', here = 'this 
   async function launch(ev, args, say) {
     // A folder written as code, or quoted, is the folder.
     args = args.replace(/^([`'"])([^\s`'"]+)\1(?=\s|$)/, '$2');
+    // Which agent, where there is more than one to start: `new <provider> <folder>`.
+    const [, named] = DRIVEN.length > 1 ? args.match(/^(\S+)\s+\S/) ?? [] : [];
+    const provider = DRIVEN.find((p) => p.id === named)?.id;
+    if (provider) args = args.slice(named.length).trim();
     const m = args.match(/^(?:([^\s:/~]+):)?(\S+)\s*([\s\S]*)$/);
     if (!m) return say('Say where: `new ~/Projects/app` or `new app fix the login bug`.');
     let machine = '';
@@ -937,25 +953,25 @@ export function startBridge({ info = () => null, usage = () => '', here = 'this 
     const mach = machines.get(machine);
     if (!mach?.online) return say(`:x: ${escape(mach?.name ?? 'That machine')} is not connected.`);
     let r;
-    try { r = await mach.act({ op: 'launch', dir: m[2], prompt: m[3] }); } catch (err) { return say(`:x: ${escape(err.message)}`); }
-    const started = await say(`:rocket: Starting Claude in \`${escape(tilde(r.dir))}\`${mach.id ? ` on ${escape(mach.name)}` : ''} - tmux session \`${escape(r.tmux)}\`. Its thread appears when it is up${m[3].trim() ? ', and your message is typed in then' : ''}.`);
+    try { r = await mach.act({ op: 'launch', ...(provider ? { provider } : {}), dir: m[2], prompt: m[3] }); } catch (err) { return say(`:x: ${escape(err.message)}`); }
+    const started = await say(`:rocket: Starting ${whoIs(r.provider)} in \`${escape(tilde(r.dir))}\`${mach.id ? ` on ${escape(mach.name)}` : ''} - tmux session \`${escape(r.tmux)}\`. Its thread appears when it is up${m[3].trim() ? ', and your message is typed in then' : ''}.`);
     // Until it registers, the pane may show a first dialog - trusting the folder.
     const watch = { match: (x) => (x.machine ?? '') === machine && x.s.pane === r.pane, found: (x) => {
       watch.done = true;
       launches.splice(launches.indexOf(watch), 1);
       const l = link(x.thread.channel, x.thread.ts);
-      send('chat.update', { channel: started.channel, ts: started.ts, text: `Started ${r.tmux}`, blocks: [{ type: 'section', text: { type: 'mrkdwn', text: `:rocket: Started Claude in \`${escape(tilde(r.dir))}\`: ${l ? `<${l}|its thread>` : 'see its thread'}.` } }] }, { priority: 0 }).catch(() => {});
+      send('chat.update', { channel: started.channel, ts: started.ts, text: `Started ${r.tmux}`, blocks: [{ type: 'section', text: { type: 'mrkdwn', text: `:rocket: Started ${whoIs(r.provider)} in \`${escape(tilde(r.dir))}\`: ${l ? `<${l}|its thread>` : 'see its thread'}.` } }] }, { priority: 0 }).catch(() => {});
     } };
     launches.push(watch);
     setTimeout(async () => {
       if (watch.done) return;
       try {
-        const e = await mach.act({ op: 'early', pane: r.pane, socket: r.socket });
+        const e = await mach.act({ op: 'early', provider: r.provider, pane: r.pane, socket: r.socket });
         if (e.screen.options.length) {
           const opts = e.screen.options.slice(0, 5);
-          await post(ev.channel, ev.thread_ts ?? ev.ts, 'Claude asks something first', { blocks: [
+          await post(ev.channel, ev.thread_ts ?? ev.ts, `${whoIs(r.provider)} asks something first`, { blocks: [
             { type: 'section', text: { type: 'mrkdwn', text: `It asks first:\n\`\`\`${escape(e.screen.text.split('\n').slice(-16).join('\n').trim()).slice(-2800)}\`\`\`` } },
-            { type: 'actions', elements: opts.map((o) => ({ type: 'button', text: { type: 'plain_text', text: o.label.slice(0, 75) }, action_id: `ct:early:${crypto.randomBytes(3).toString('hex')}`, value: JSON.stringify({ m: machine || null, p: r.pane, so: r.socket, k: o.keys.map((k) => k.toLowerCase()) }) })) },
+            { type: 'actions', elements: opts.map((o) => ({ type: 'button', text: { type: 'plain_text', text: o.label.slice(0, 75) }, action_id: `ct:early:${crypto.randomBytes(3).toString('hex')}`, value: JSON.stringify({ m: machine || null, p: r.pane, so: r.socket, k: o.keys.map((k) => k.toLowerCase()), ...(DRIVEN.length > 1 ? { pr: r.provider } : {}) }) })) },
           ] }, 0);
         }
       } catch { /* it came up on its own, or it is gone */ }
@@ -1143,8 +1159,9 @@ export function startBridge({ info = () => null, usage = () => '', here = 'this 
       isChoice = true;
     } else {
       pressed = keys;
-      isChoice = x.s.status === 'waiting' && keys.length === 1 && /^esc(ape)?$/i.test(keys[0]);
-      label = isChoice ? 'Esc' : `keys ${keys.join(' ')}`;
+      const stops = agentOf(x)?.interruptKeys;
+      isChoice = x.s.status === 'waiting' && !!stops && String(parseKeys(keys)) === String(parseKeys(stops));
+      label = isChoice ? keysLabel(x) : `keys ${keys.join(' ')}`;
     }
     await post(x.thread.channel, x.thread.ts, `${who.name} ${isChoice ? 'chose' : 'pressed'} ${label}`, {
       blocks: [context(`${who.emoji} *${who.name}* ${isChoice ? `chose *${escape(label)}*` : `pressed \`${escape(pressed.join(' '))}\``}`)],
@@ -1199,7 +1216,7 @@ export function startBridge({ info = () => null, usage = () => '', here = 'this 
       const m = machines.get(v.m ?? '');
       try {
         if (!m?.online) throw new Error('that machine is not connected');
-        await m.act({ op: 'early', pane: v.p, socket: v.so, keys: v.k });
+        await m.act({ op: 'early', ...(v.pr ? { provider: v.pr } : {}), pane: v.p, socket: v.so, keys: v.k });
         await post(channel, thread, `:ballot_box_with_check: pressed ${v.k.join(' ')}`, {}, 0);
       } catch (err) { await post(channel, thread, `:x: ${escape(err.message)}`, {}, 0); }
       return;
@@ -1223,7 +1240,7 @@ export function startBridge({ info = () => null, usage = () => '', here = 'this 
       if (kind === 'ct:clear') {
         // The confirmation was for you alone; it goes once answered.
         if (payload.response_url) fetch(payload.response_url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ delete_original: true }) }).catch(() => {});
-        await typeIn(x, '/clear');
+        await typeIn(x, agentOf(x).command('clear'));
         return;
       }
       if (kind === 'ct:keys') {
@@ -1246,21 +1263,20 @@ export function startBridge({ info = () => null, usage = () => '', here = 'this 
 
   /** A choice from a card's More… menu. */
   async function chose(x, c, payload) {
-    const typed = { compact: '/compact', model: '/model', context: '/context' }[c];
-    if (typed) return typeIn(x, typed);
+    const agent = agentOf(x);
+    if (['compact', 'model', 'context'].includes(c)) return typeIn(x, agent.command(c));
     if (c === 'mute' || c === 'unmute') return setMuted(x, c === 'mute');
     if (c === 'mode') {
-      const r = await act(x, { op: 'keys', sessionId: x.s.sessionId, keys: ['shift-tab'] });
-      // Claude Code says which mode it is in at the foot of its screen.
-      const mode = (r.screen?.text ?? '').split('\n').reverse().find((l) => /mode on|accept edits on|plan mode/i.test(l));
-      return meta(x, `:arrows_counterclockwise: permission mode: ${escape(mode ? plain(mode).replace(/\(shift\+tab.*$/i, '').replace(/·.*$/, '').trim() : 'changed')}`, 0);
+      const r = await act(x, { op: 'keys', sessionId: x.s.sessionId, keys: agent.mode.keys });
+      const mode = agent.mode.read(r.screen?.text ?? '');
+      return meta(x, `:arrows_counterclockwise: permission mode: ${escape(mode ? plain(mode) : 'changed')}`, 0);
     }
     if (c === 'clear') {
       // Starting over drops the conversation it carries: asked first, and only you see the question.
       return send('chat.postEphemeral', {
         channel: x.thread.channel, user: payload.user.id, thread_ts: x.thread.ts, text: `Start over in ${nameOf(x.s)}?`,
         blocks: [
-          { type: 'section', text: { type: 'mrkdwn', text: `Start a new conversation in *${escape(nameOf(x.s))}*? It stays in this thread, and \`/resume\` brings the old one back.` } },
+          { type: 'section', text: { type: 'mrkdwn', text: `Start a new conversation in *${escape(nameOf(x.s))}*? It stays in this thread${agent.command('resume') ? `, and \`${agent.command('resume')}\` brings the old one back` : ''}.` } },
           { type: 'actions', elements: [button('Start over', 'ct:clear', x, null, 'danger')] },
         ],
       }, { priority: 0 });
