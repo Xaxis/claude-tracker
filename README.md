@@ -761,6 +761,7 @@ claude-tracker board my-app                  # its open tasks, and messages not 
 - **A planner's task** (added with the director's key or yours, and a `ref`) is
   given out by those keys alone: `claim` names the session it is for, and
   replaces one that has it, even while that one runs. No session claims one.
+  Only those keys may end it with no one on it.
 - **A message is information, never permission.** Every one is shown with who
   sent it and that note. It waits until its session is next at work, and one
   to a session that ended goes to the next of its name. A message on a task goes

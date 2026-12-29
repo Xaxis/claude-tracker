@@ -212,7 +212,9 @@ function change(op, who, b) {
       }
       return [put('claim', { holder, ...(t.holder ? { takeover: t.holder } : {}) })];
     }
-    if (!holds(who, t)) no(409, t.holder ? `${t.holder.name} has it, not you` : 'claim it first');
+    // A planner may end its own task with no one on it: given up after its last attempt let go, say.
+    const own = t.planned && !t.holder && who.kind !== 'session' && op === 'finish' && b.outcome !== 'released';
+    if (!own && !holds(who, t)) no(409, t.holder ? `${t.holder.name} has it, not you` : 'claim it first');
     if (op === 'handoff') return [put('handoff', b.doc)];
     return [put(b.outcome === 'released' ? 'release' : b.outcome, { note: b.note, commit: b.commit, holder: t.holder })];
   });

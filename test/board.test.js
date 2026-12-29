@@ -219,6 +219,15 @@ test('a planner\'s task is made once, claimed for the session it started, and ev
   await a.api('POST', '/say', { to: 'ann-1', text: 'start with the tests', ref: 'msg:1' }, 'director');
   await a.api('POST', '/say', { to: 'ann-1', text: 'start with the tests', ref: 'msg:1' }, 'director');
   assert.equal((await ann.call('inbox')).text.match(/start with the tests/g).length, 1);
+  // Given up with no one on it: its planner ends it, and only its planner, and only a task it planned.
+  const given = (await a.api('POST', '/add', { project: 'app', title: 'given up', ref: 'task:8' }, 'director')).body.id;
+  const loose = JSON.parse((await ann.call('add', { title: 'a session\'s own' })).text).id;
+  const end = (task, outcome) => a.api('POST', '/finish', { task, outcome, note: 'the owner dropped it' }, 'director');
+  assert.equal((await end(given, 'released')).status, 409);
+  await ann.no('finish', { task: given, outcome: 'dropped' }, /claim it first/);
+  assert.equal((await end(loose, 'dropped')).status, 409);
+  assert.equal((await end(given, 'dropped')).body.kind, 'dropped');
+  assert.equal((await end(given, 'dropped')).status, 409, 'once');
   const all = [];
   let after = '';
   for (;;) {
