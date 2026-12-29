@@ -370,7 +370,8 @@ test('a session that ended while the tracker was down has its thread closed when
     return o?.text?.startsWith('Claude sessions') && Number(o.ts) > Number(root.ts) && o;
   });
   assert.match(blocksText(moved), /gamma>/);
-  assert.equal(slack.top('C1').filter((p) => p.text?.startsWith('Claude sessions')).length, 1, 'one overview');
+  // Posted first, then the old one deleted: for a moment there are two.
+  await until('the old overview to go', () => slack.top('C1').filter((p) => p.text?.startsWith('Claude sessions')).length === 1);
   await new Promise((r) => { m.proc.once('exit', r); m.proc.kill(); });
   tmux('send-keys', '-t', 'gamma', '-l', '/exit');
   tmux('send-keys', '-t', 'gamma', 'Enter');
