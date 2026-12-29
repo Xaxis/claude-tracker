@@ -719,6 +719,8 @@ director's service. Never give it to the director itself. A request with it:
     One answer reads at most 256 MB and stops past 1 MB of lines; `behind`
     says how many bytes are left. Without `machine`, this machine's. The
     director's key is refused (403);
+- reads the outcome log: `GET /outcomes?after=&limit=` (see "The outcome log").
+  The director's key is refused (403);
 - sets a project's priority, and which waiting job runs next, as the Machine
   panel's buttons do: `POST /priority` `{ project, tier, machine? }` (high,
   normal, low or paused) and `POST /run-next` `{ pid, machine? }`,
@@ -731,6 +733,39 @@ director's service. Never give it to the director itself. A request with it:
   whose tracker is older records it as this tracker's. The director's key is
   refused (403);
 - can't read the director's events or post in its thread.
+
+### The outcome log
+
+For each thing asked of a coding agent on this machine: who worked on it, with
+which provider and model, what was committed for it and when that landed.
+Overlook reads it to judge what helps by the time it takes, with
+`GET /api/director/outcomes?after=&limit=` and the owner's key:
+`{ machine, outcomes, next }`, `machine` being its id, the oldest change first, at most `limit` (200, up
+to 500). Ask again with `after=<next>`. `next` is always a string, to be kept as
+it is; an empty `outcomes` means there is nothing more yet. An outcome that
+changes comes again with the same `id` and a higher `rev`: keep the highest.
+
+It covers the last 14 days, read from the transcripts and git by a low-priority
+process of its own, every 5 minutes, into `outcomes.db` in the tracker's folder.
+What isn't known is null, never a guess:
+
+| Field | What it is, and what it can't know |
+|---|---|
+| `id`, `machine` | the tracker's id, and that id before the ask's own, so no two machines share one |
+| `askRef`, `title` | the prompt's id, and the first 80 characters of its first line, without long tokens. No other prompt text is given |
+| `askedAt`, `askedBy` | when it was typed, and by whom: `owner`, `director` in a session it started, null in one handed to it, where either may have. A prompt sent by another session or a program is not an ask, and its work counts to the last one. So does "keep going", and what is typed while Claude works |
+| `repo`, `project`, `folder` | where it last committed, or where it was asked: `owner/name` of the origin, the project's name, the checkout's folder name. No paths |
+| `roles` | each model that ran, from the index: its session, account, first and last call and cost at list prices. `role` is `lead` for the session asked and `subagent` for one under it, with its parent's `session`: whether that one built or reviewed isn't known. The newest 20. `effort` is null when it changed or wasn't recorded. Work running on past the next ask counts to that one |
+| `commits` | made by the session's own commands: git has the commit, made while the command ran, and its message was in the command, its id was printed, or no one else was committing there. One made any other way (a script, a background command) is left out. A rebase's copies are one commit. The newest 100 |
+| `checks` | the last 30 test, lint, type and build commands, by name. `ok` comes from how the command ended or the runner's own count, null when neither tells |
+| `landedAt`, `landedSha` | when the last of its commits first showed on the origin's default branch, by this checkout's reflog: exact when pushed here, else when it was fetched. A squash merge isn't recognised. Landed is not live |
+| `state` | `landed`, `partly-landed` (some still waiting, or dropped), `committed`, `open` (at work in the last half hour) or `ended` with no commit known |
+| `fixes` | the outcomes whose commits it reverts, or names on a `Fixes: <sha>` line. A repair that says neither isn't known |
+| `tries`, `review` | always null: a transcript doesn't tell a new attempt from more work, or a review's findings from other text |
+
+An ask that changed no file and has no commit is a question, and isn't listed.
+Other agents' sessions (Codex, Gemini and the rest) are one outcome each, with
+`roles` and `state` only: their prompts and commits aren't read.
 
 ### Exporting accounts
 
@@ -1199,6 +1234,8 @@ depend on your own usage history.
 | `src/sync.js` | the sync connection: ssh, the relay, the protocol |
 | `src/failover.js` | which account a profile switches to when its own runs low, and when |
 | `src/panes.js` | the sessions in tmux panes: what each says, and typing into it safely |
+| `src/outcomes.js` | the outcome log: the child that keeps it read, and what the API gives of it |
+| `src/outcomes-read.js` | that child: one pass over the transcripts and git |
 | `src/prompts.js` | what the owner typed, read from this machine's transcripts for a reader on another |
 | `src/slack.js` | Slack's Web API and Socket Mode, and Markdown as Slack shows it |
 | `src/bridge.js` | a thread per session in Slack, and replies typed back in |

@@ -7,6 +7,7 @@ import { parseKeys } from './panes.js';
 import { startTurns } from './turns.js';
 import { checkPriority } from './machine.js';
 import { ownerLines } from './prompts.js';
+import { outcomesSince } from './outcomes.js';
 
 /**
  * The director's hands: a local API through which a service on this machine
@@ -990,6 +991,10 @@ export function startDirector({ hands, log = () => {} }) {
       }
       if (p && !p.online) throw new Refused(409, `${p.name} is not connected`);
       try { return await hands.box(p?.id ?? null, job, 'you, in Overlook'); } catch (err) { throw new Refused(err.status ?? 409, err.message); }
+    }
+    if (a === 'outcomes' && !id && get) {
+      if (!owner) throw new Refused(403, 'only the owner\'s key reads the outcome log');
+      return { machine: here().id, ...outcomesSince(url.searchParams.get('after'), whole(url.searchParams.get('limit'), 1, 500, 200)) };
     }
     if (a === 'prompts' && !id && postReq) {
       if (!owner) throw new Refused(403, 'what the owner typed is read with the owner\'s key');

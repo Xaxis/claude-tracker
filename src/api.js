@@ -19,6 +19,8 @@ import { readConfig as slackConfig, bridgeStatus } from './bridge.js';
 import { machineView, startSampler, sampleNow } from './machine.js';
 import { landingView, measureNow, startLanding } from './landing.js';
 import { startLending, lendingView } from './lending.js';
+import { startOutcomes } from './outcomes.js';
+import { directorProfiles } from './director.js';
 import { storageView, startSurveys, survey } from './storage.js';
 import { cleanupState } from './cleanup.js';
 import { agentState, agentSessionsForSampler } from './agents.js';
@@ -597,7 +599,10 @@ export function startMachineWatch({ surveys = true } = {}) {
   if (surveys) startSurveys(storageContext);
   if (surveys) startLanding(() => storageContext().recentDirs);
   startLending(() => storageContext().recentDirs);
+  if (surveys) startOutcomes({ dirs: () => [...storageContext().recentDirs, ...agentDirs()], directorProfiles });
 }
+
+const agentDirs = () => db().prepare('SELECT DISTINCT cwd FROM agent_sessions WHERE last_ts >= ? AND cwd IS NOT NULL').all(Date.now() - 30 * 86400e3).map((r) => r.cwd);
 
 /** What the storage survey needs: the running sessions, and every folder a session ran in this month. */
 function storageContext() {

@@ -41,7 +41,7 @@ export function reposOf(dirs) {
   return [...tops];
 }
 
-/** Every commit that landed since `since`: [{ landed, took }] in ms, and the landings themselves. */
+/** Every commit that landed since `since`: [{ sha, same, landed, took }] in ms, and the landings themselves. */
 export function landingsOf(dir, since) {
   const ref = tryGit(dir, 'symbolic-ref', '-q', 'refs/remotes/origin/HEAD')
     || ['main', 'dev', 'master'].map((b) => `refs/remotes/origin/${b}`).find((r) => tryGit(dir, 'rev-parse', '-q', '--verify', r));
@@ -54,10 +54,10 @@ export function landingsOf(dir, since) {
   const out = { branch: ref.replace('refs/remotes/origin/', ''), moves: [], commits: [] };
   if (from >= moves.length) return out;
   const graph = new Map();
-  const log = tryGit(dir, 'log', '--format=%H|%at|%P', ...new Set(moves.slice(from).map((m) => m.sha)), '--not', moves[from - 1].sha, '--');
+  const log = tryGit(dir, 'log', '--format=%H|%at|%P|%an|%s', ...new Set(moves.slice(from).map((m) => m.sha)), '--not', moves[from - 1].sha, '--');
   for (const l of log.split('\n')) {
-    const [sha, authored, parents] = l.split('|');
-    if (sha) graph.set(sha, { t: authored * 1000, parents: parents ? parents.split(' ') : [] });
+    const [sha, authored, parents, ...said] = l.split('|');
+    if (sha) graph.set(sha, { t: authored * 1000, parents: parents ? parents.split(' ') : [], same: `${authored}|${said.join('|')}` });
   }
   for (const m of moves.slice(from)) {
     let n = 0;
@@ -68,7 +68,7 @@ export function landingsOf(dir, since) {
       graph.delete(sha);   // landed: a later move does not land it again
       todo.push(...c.parents);
       n++;
-      if (c.parents.length < 2) out.commits.push({ landed: m.t, took: Math.max(0, m.t - c.t) });
+      if (c.parents.length < 2) out.commits.push({ sha, same: c.same, landed: m.t, took: Math.max(0, m.t - c.t) });
     }
     if (n) out.moves.push(m.t);
   }
