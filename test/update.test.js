@@ -109,7 +109,7 @@ test('a machine that is behind is told of with what will happen, and only what t
   assert.match(updateNote(null, null, up(null, { why: 'it has changes of its own', stuck: true })), /^claude-core on this machine does not update/);
 });
 
-const port = 47963;
+const port = 27963;
 let stopped = false, child = null, starts = 0;
 test.after(async () => {
   stopped = true;

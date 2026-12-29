@@ -34,7 +34,7 @@ async function until(what, fn, ms = 20_000) {
   throw new Error(`timed out waiting for ${what}${last instanceof Error ? `: ${last.message}` : ''}`);
 }
 
-const PORT = 47941;
+const PORT = 27941;
 const home = path.join(root, 'box');
 const data = path.join(home, 'data');
 const prof = path.join(home, '.claude');

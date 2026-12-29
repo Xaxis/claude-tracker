@@ -295,7 +295,7 @@ test('the disk view: what is left behind, and caches that only grow', () => {
 test('the dashboard\'s writes come only from the dashboard itself', { timeout: 120_000 }, async () => {
   const home = path.join(TMP, 'home');
   fs.mkdirSync(path.join(home, '.claude', 'projects'), { recursive: true });
-  const port = 47931;
+  const port = 27931;
   const env = { ...process.env, HOME: home, CLAUDE_TRACKER_DIR: path.join(TMP, 'served'), CLAUDE_TRACKER_NOTIFY: '0' };
   delete env.CLAUDE_TRACKER_PROC;
   delete env.CLAUDE_CONFIG_DIR;

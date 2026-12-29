@@ -231,7 +231,7 @@ test('another agent\'s session is an outcome of what its records hold, and null 
 test('the API gives it to the owner\'s key alone, a page at a time', async () => {
   const total = outcomesSince('', 500).outcomes.length;
   closeDb();
-  const PORT = 47957;
+  const PORT = 27957;
   const proc = spawn(process.execPath, [path.join(import.meta.dirname, '..', 'bin', 'cli.js'), 'serve', '--no-tui', '--port', String(PORT)],
     { env: { ...process.env, CLAUDE_TRACKER_NOTIFY: '0' }, stdio: 'ignore' });
   try {

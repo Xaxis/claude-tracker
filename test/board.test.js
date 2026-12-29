@@ -79,7 +79,7 @@ function box(name, port) {
   };
 }
 
-const a = box('one', 47961), b = box('two', 47962);
+const a = box('one', 27961), b = box('two', 27962);
 let ann, bob, cat, dan;
 test.after(() => { for (const p of started) p.kill(); fs.rmSync(root, { recursive: true, force: true }); });
 

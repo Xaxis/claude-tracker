@@ -105,7 +105,7 @@ test.after(async () => {
 });
 
 test('a running session gets a thread, and what it says shows there', { skip: !hasTmux && 'needs tmux', timeout: 60_000 }, async () => {
-  const m = machine('solo', 47921);
+  const m = machine('solo', 27921);
   one.m = m;
   m.slackConfig({ owner: 'U1', channel: 'C1', channelName: '#claude' });
   one.s = m.claude('alpha', SESSION);
@@ -407,8 +407,8 @@ test('a conversation from before the tracker was watching shows as context, not 
 });
 
 test('pairing, and a synced machine\'s session driven through the one that has Slack', { skip: !hasTmux, timeout: 90_000 }, async () => {
-  const hub = machine('hub', 47922);
-  const peer = machine('peer', 47923);
+  const hub = machine('hub', 27922);
+  const peer = machine('peer', 27923);
   one.hub = hub; one.peer = peer;
   hub.slackConfig({ pair: { code: '482913', until: Date.now() + 600_000 } });
   const s = peer.claude('beta', 'bbbbbbbb-1111-2222-3333-444444444444');

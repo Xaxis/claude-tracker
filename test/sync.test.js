@@ -120,8 +120,8 @@ const HOST = process.env.CT_TEST_SSH ? process.env.CT_TEST_HOST || 'localhost' :
 const IDLE_HOST = process.env.CT_TEST_SSH ? HOST : 'idle.example';
 const quoted = (h) => h.replace(/\./g, '\\.');
 
-const laptop = machine('laptop', 47911, { uuid: 'aaaaaaaa-0000-0000-0000-000000000001', email: 'laptop@example.com' });
-const devbox = machine('devbox', 47912, { uuid: 'bbbbbbbb-0000-0000-0000-000000000002', email: 'devbox@example.com' });
+const laptop = machine('laptop', 27911, { uuid: 'aaaaaaaa-0000-0000-0000-000000000001', email: 'laptop@example.com' });
+const devbox = machine('devbox', 27912, { uuid: 'bbbbbbbb-0000-0000-0000-000000000002', email: 'devbox@example.com' });
 
 /** A request to the laptop's /api/director/, with the key in `file` there: owner.key, as Overlook sends it, or director.key. */
 const keyed = (file) => async (p, body) => {
@@ -358,7 +358,7 @@ test('the owner\'s key is refused, naming it, for a synced machine that is not c
 });
 
 test('a machine with no tracker running says so, in its own words', { timeout: 60_000 }, async () => {
-  const idle = machine('idle', 47913, { uuid: 'cccccccc-0000-0000-0000-000000000003', email: 'idle@example.com' });
+  const idle = machine('idle', 27913, { uuid: 'cccccccc-0000-0000-0000-000000000003', email: 'idle@example.com' });
   const r = laptop.cli('sync', 'add', IDLE_HOST, '--command', idle.relay);
   assert.equal(r.status, 1);
   assert.match(r.stderr, new RegExp(`could not sync with ${quoted(IDLE_HOST)}: claude-tracker is not running on`));
@@ -366,7 +366,7 @@ test('a machine with no tracker running says so, in its own words', { timeout: 6
 
 test('a terminal dashboard beside a running tracker shows what that one works out, and finds it again after a restart', {
   skip: spawnSync('tmux', ['-V']).status !== 0 && 'needs tmux', timeout: 120_000 }, async () => {
-  const svc = machine('served', 47914, { uuid: 'dddddddd-0000-0000-0000-000000000004', email: 'served@example.com' });
+  const svc = machine('served', 27914, { uuid: 'dddddddd-0000-0000-0000-000000000004', email: 'served@example.com' });
   svc.start();
   await until('the service to have its account', async () => (await svc.get('/api/overview')).accounts?.some((a) => a.email === 'served@example.com'));
 

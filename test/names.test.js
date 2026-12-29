@@ -11,7 +11,7 @@ import { spawn, spawnSync } from 'node:child_process';
 const REPO = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-names-'));
 const data = path.join(home, 'data');
-const port = 47951;
+const port = 27951;
 fs.mkdirSync(path.join(home, '.claude', 'projects'), { recursive: true });
 const env = { ...process.env, HOME: home, OVERLOOK_TRACKER_DIR: data, CLAUDE_TRACKER_DIR: path.join(home, 'old-name-loses'), CLAUDE_TRACKER_NOTIFY: '0',
   BOX_HEAVY_DIR: path.join(home, 'heavy'), BOX_PRIORITY_FILE: path.join(home, 'priority.json') };
