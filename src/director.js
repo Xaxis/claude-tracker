@@ -972,22 +972,24 @@ export function startDirector({ hands, log = () => {} }) {
       const [mine, lists] = await Promise.all([list(true), peerLists()]);
       return { machines: machinesOf(mine.length, lists) };
     }
-    if ((a === 'priority' || a === 'run-next') && !id && postReq) {
+    if ((a === 'priority' || a === 'run-next' || a === 'lending') && !id && postReq) {
       // The owner's own, as on the dashboard: never the director's, whose sessions would go first.
-      if (!owner) throw new Refused(403, 'only the owner sets the priorities and what runs next');
+      if (!owner) throw new Refused(403, 'only the owner sets the priorities, what runs next and what a machine lends');
       const b = await body(req);
       const p = b.machine == null ? null : machineOf(b.machine);
       let job;
       if (a === 'priority') {
         try { checkPriority(b.project, b.tier); } catch (err) { throw new Refused(400, err.message); }
         job = { k: 'prio', project: b.project, tier: b.tier };
+      } else if (a === 'lending') {
+        job = { k: 'lend', set: b };
       } else {
         const pid = Number(b.pid);
         if (!Number.isInteger(pid) || pid <= 0) throw new Refused(400, 'pid: a waiting job\'s, as the machine panel lists it');
         job = { k: 'next', pid };
       }
       if (p && !p.online) throw new Refused(409, `${p.name} is not connected`);
-      try { return await hands.box(p?.id ?? null, job, 'you, in Overlook'); } catch (err) { throw new Refused(409, err.message); }
+      try { return await hands.box(p?.id ?? null, job, 'you, in Overlook'); } catch (err) { throw new Refused(err.status ?? 409, err.message); }
     }
     if (a === 'prompts' && !id && postReq) {
       if (!owner) throw new Refused(403, 'what the owner typed is read with the owner\'s key');

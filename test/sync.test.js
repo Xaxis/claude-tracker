@@ -53,12 +53,24 @@ function machine(name, port, account) {
   }));
   // A stand-in heavy that keeps the owner's ranks where the tracker reads them, and notes what it was asked.
   const heavy = path.join(home, 'heavy');
+  // A stand-in spill, whose settings are a file of JSON.
+  const spill = path.join(home, 'spill');
+  fs.writeFileSync(spill, `#!${process.execPath}
+const fs = require('fs'), f = ${JSON.stringify(path.join(home, 'lending.json'))};
+let s = { on: false, cores: 4, memGb: 8, powerOnly: true, sends: true, by: null };
+try { s = JSON.parse(fs.readFileSync(f)); } catch {}
+if (process.argv[2] === 'set') {
+  for (const w of process.argv.slice(3)) { const [k, v] = w.split('='); s[k] = v === 'yes' ? true : v === 'no' ? false : Number(v); }
+  s.by = process.env.BOX_PRIORITY_BY;
+  fs.writeFileSync(f, JSON.stringify(s));
+} else console.log(JSON.stringify({ canSet: true, ...s, max: { cores: 8, memGb: 32 }, jobs: [], away: [], day: { ran: 0 } }));
+`, { mode: 0o755 });
   fs.writeFileSync(heavy, `#!/bin/sh\necho "$@ by=$BOX_PRIORITY_BY" >> '${path.join(home, 'heavy.log')}'\n`
     + `[ "$1" = --priority ] && printf '{"version":1,"projects":{"%s":"%s"},"updated":1,"by":"x"}' "$2" "$3" > "$BOX_PRIORITY_FILE"\nexit 0\n`, { mode: 0o755 });
   const env = { ...process.env, HOME: home, CLAUDE_TRACKER_DIR: data, CLAUDE_TRACKER_NOTIFY: '0', CLAUDE_TRACKER_SSH: process.env.CT_TEST_SSH || fakeSsh, NO_COLOR: '1',
     // Each its own GPU lease, CPU pool and priorities, none of them the machine's real ones.
     BOX_GPU_DIR: path.join(home, 'box-gpu'), BOX_HEAVY_DIR: path.join(home, 'box-heavy'), BOX_GPU_STATE: path.join(home, 'gpu-state'),
-    BOX_HEAVY_BIN: heavy, BOX_PRIORITY_FILE: path.join(home, 'priority.json'), BOX_HEAVY_SLICE: '' };
+    BOX_HEAVY_BIN: heavy, BOX_SPILL_BIN: spill, BOX_PRIORITY_FILE: path.join(home, 'priority.json'), BOX_HEAVY_SLICE: '' };
   delete env.CLAUDE_CONFIG_DIR;
   delete env.CLAUDE_TRACKER_EXTRA_DIRS;
   const cli = (...args) => spawnSync(process.execPath, [CLI, ...args], { env, encoding: 'utf8', timeout: 60_000 });
@@ -256,6 +268,22 @@ test('each machine shows the other\'s cores, and sets the other\'s priorities th
   assert.equal(here.body.projects.find((p) => p.name === 'docs')?.tier, 'paused');
   assert.equal((await asOwner('run-next', { pid: 77 })).status, 200);
   assert.match(laptop.heavyLog(), /--run-next 77 by=you, in Overlook\n$/);
+
+  // What the devbox lends, set from Overlook and from the laptop's dashboard; the laptop's own stays.
+  const lent = await asOwner('lending', { machine: devboxId, on: true, cores: 6 });
+  assert.equal(lent.status, 200, JSON.stringify(lent.body));
+  assert.deepEqual([lent.body.remote?.name, lent.body.lending.on, lent.body.lending.cores, lent.body.lending.by], ['devbox', true, 6, 'you, in Overlook']);
+  const mem = await laptop.post('/api/lending', { machine: devboxId, memGb: 12 });
+  assert.deepEqual([mem.status, mem.body.lending?.memGb, mem.body.lending?.cores], [200, 12, 6], 'only what was given changes');
+  assert.equal((await laptop.get('/api/machine')).lending.on, false);
+  const own = await asOwner('lending', { sends: false });
+  assert.deepEqual([own.status, own.body.lending?.sends, own.body.remote], [200, false, undefined]);
+  for (const [b, say] of [[{ cores: 9 }, 'Cores go from 1 to 8.'], [{ cores: 1.5 }, 'Cores go from 1 to 8.'], [{ on: 'yes' }, 'The setting on is true or false.'], [{}, 'Nothing was given to set.']]) {
+    const r = await asOwner('lending', { machine: devboxId, ...b });
+    assert.deepEqual([r.status, r.body.error], [400, say]);
+  }
+  assert.equal((await asDirector('lending', { machine: devboxId, cores: 8 })).status, 403);
+  assert.equal((await laptop.get(`/api/machine?on=${devboxId}`)).lending.cores, 6, 'no refused change reached it');
 
   // Never the director's key, and nothing malformed reaches heavy.
   const asked = devbox.heavyLog() + laptop.heavyLog();

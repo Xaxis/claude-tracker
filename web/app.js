@@ -1056,6 +1056,7 @@ function renderMachine(v) {
   renderMachineStats(v);
   renderCoresNow(v, top, colorOf);
   renderCoresHour(v, top, colorOf);
+  renderLending(v);
   renderProjects(v, top, colorOf);
   renderOthers(v);
 }
@@ -1304,6 +1305,48 @@ async function choosePriority(project, tier) {
     inflight.delete(project);
   }
 }
+
+/** What this machine lends the others, and what runs where. A field the owner is in keeps what they typed. */
+function renderLending(v) {
+  const l = v.lending;
+  $('#lending').hidden = !l;
+  if (!l) return;
+  const form = $('#lending-form');
+  const able = l.canSet && (!v.remote || v.remote.online);
+  for (const f of form.elements) {
+    f.disabled = !able;
+    if (f === document.activeElement && f.type === 'number') continue;
+    if (f.type === 'checkbox') f.checked = !!l[f.name]; else { f.value = l[f.name]; f.max = l.max[f.name]; }
+  }
+  $('#lending-cores').textContent = `of ${l.max.cores} cores`;
+  $('#lending-mem').textContent = `of ${l.max.memGb} GB`;
+  $('#lending-power').hidden = !l.battery;
+  $('#lending-note').textContent = v.remote && !v.remote.online ? `${v.remote.name} is not connected`
+    : `${l.on ? l.why : 'Off'}${l.day.ran ? ` · ran ${l.day.ran} in the last 24 hours` : ''}`;
+  const row = (j, where) => {
+    const li = document.createElement('li');
+    li.textContent = `${j.project}: ${j.cmd} · ${where} · ${duration(Date.now() - j.since)} · ${j.cores} core${j.cores === 1 ? '' : 's'}`;
+    return li;
+  };
+  $('#lending-jobs').replaceChildren(...l.jobs.map((j) => row(j, `here, for ${j.from}`)), ...l.away.map((j) => row(j, `on ${j.on}`)));
+  $('#lending-opted').textContent = l.optedIn.length ? `Projects whose jobs may travel: ${l.optedIn.join(', ')}.`
+    : 'No project here lets its jobs travel yet: one says which may in .claude/spill.json.';
+}
+
+$('#lending-form').addEventListener('submit', (e) => e.preventDefault());
+$('#lending-form').addEventListener('change', async (e) => {
+  const f = e.target, err = $('#lending-error'), on = machineState.on;
+  try {
+    const v = await postJson('/api/lending', { [f.name]: f.type === 'checkbox' ? f.checked : Number(f.value), machine: on });
+    err.hidden = true;
+    if (v?.projects && machineState.on === on) renderMachine(v);
+  } catch (x) {
+    err.textContent = x.message;
+    err.hidden = false;
+    f.blur();
+    if (machineState.view) renderLending(machineState.view);
+  }
+});
 
 async function runNextJob(btn, pid) {
   btn.disabled = true;

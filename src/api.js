@@ -18,6 +18,7 @@ import { mainContext, activeAgents, sessionRecaches, placeName } from './context
 import { readConfig as slackConfig, bridgeStatus } from './bridge.js';
 import { machineView, startSampler, sampleNow } from './machine.js';
 import { landingView, measureNow, startLanding } from './landing.js';
+import { startLending, lendingView } from './lending.js';
 import { storageView, startSurveys, survey } from './storage.js';
 import { cleanupState } from './cleanup.js';
 import { agentState, agentSessionsForSampler } from './agents.js';
@@ -595,6 +596,7 @@ export function startMachineWatch({ surveys = true } = {}) {
   startSampler(runningSessions);
   if (surveys) startSurveys(storageContext);
   if (surveys) startLanding(() => storageContext().recentDirs);
+  startLending(() => storageContext().recentDirs);
 }
 
 /** What the storage survey needs: the running sessions, and every folder a session ran in this month. */
@@ -606,7 +608,8 @@ function storageContext() {
 
 /** This machine's cores, memory and GPU by project, session and job; null off Linux. */
 export function machinePanel() {
-  return machineView({ step: 60e3, nameOf: sessionNamer(), placeName });
+  const v = machineView({ step: 60e3, nameOf: sessionNamer(), placeName });
+  return v && { ...v, lending: lendingView() };
 }
 
 /** The same, for a one-off look when no sampler is running (the CLI). */

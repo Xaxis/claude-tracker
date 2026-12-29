@@ -91,6 +91,23 @@
     </div>
     <div id="machine-table" class="table-wrap" hidden></div>
 
+    <div id="lending" hidden>
+      <div class="projects-head">
+        <h3 class="sub-h">Lending to your other machines</h3>
+        <p class="panel-note" id="lending-note"></p>
+      </div>
+      <p class="callout" id="lending-error" hidden></p>
+      <form id="lending-form" class="lending-form">
+        <label><input type="checkbox" name="on"> Run other machines' jobs here</label>
+        <label>Up to <input type="number" name="cores" min="1" step="1" inputmode="numeric"> <span id="lending-cores"></span></label>
+        <label>Up to <input type="number" name="memGb" min="1" step="1" inputmode="numeric"> <span id="lending-mem"></span></label>
+        <label id="lending-power"><input type="checkbox" name="powerOnly"> Only while plugged in</label>
+        <label><input type="checkbox" name="sends"> Its own jobs may run elsewhere</label>
+      </form>
+      <ul id="lending-jobs" class="lending-jobs"></ul>
+      <p class="tier-help" id="lending-opted"></p>
+    </div>
+
     <div class="projects-head">
       <h3 class="sub-h">Projects and who goes first</h3>
       <p class="panel-note" id="priority-note"></p>

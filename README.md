@@ -721,7 +721,9 @@ director's service. Never give it to the director itself. A request with it:
     director's key is refused (403);
 - sets a project's priority, and which waiting job runs next, as the Machine
   panel's buttons do: `POST /priority` `{ project, tier, machine? }` (high,
-  normal, low or paused) and `POST /run-next` `{ pid, machine? }`. `heavy`
+  normal, low or paused) and `POST /run-next` `{ pid, machine? }`,
+  and `POST /lending` `{ machine?, on?, cores?, memGb?, powerOnly?, sends? }`, what a
+  machine lends the owner's others (claude-core's `spill`). `heavy`
   records either as *you, in Overlook*. The answer is that machine's panel, as
   `GET /api/machine?on=<id>` gives it, with the change in it. With `machine`
   (a synced machine's name or id), the tracker there sets it with that

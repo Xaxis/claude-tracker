@@ -22,6 +22,7 @@ import { startBridge, bridgeStatus, readConfig as slackConfig } from './bridge.j
 import { startDirector, directorKey, ownerKey } from './director.js';
 import { machine, remoteMachines } from './replica.js';
 import { useLinks, onPanel, panelOf, ask, onBoxControl } from './fleet.js';
+import { checkLending, setLending } from './lending.js';
 import { setPlanPrice } from './plans.js';
 import { previewCleanup, runCleanup, onCleanupChange } from './cleanup.js';
 
@@ -174,6 +175,8 @@ async function handleWrite(req, res, url) {
         return sendJson(res, await boxWrite(there, { k: 'prio', project: msg.project, tier: msg.tier }));
       case '/api/run-next':
         return sendJson(res, await boxWrite(there, { k: 'next', pid: Number(msg.pid) }));
+      case '/api/lending':
+        return sendJson(res, await boxWrite(there, { k: 'lend', set: msg }));
       case '/api/plan-price':
         setPlanPrice(msg.account, msg.usd ?? null);
         broadcast('update', { reason: 'plan-price', at: Date.now(), newEvents: 0 });
@@ -198,13 +201,22 @@ async function handleWrite(req, res, url) {
 
 /**
  * The owner's priority for a project ({k: 'prio', project, tier}) or "run this
- * next" for a waiting job ({k: 'next', pid}): set with heavy here, or, for
+ * next" for a waiting job ({k: 'next', pid}), or what the machine lends
+ * ({k: 'lend', set}): set with heavy here, or, for
  * machine `on`, by the tracker beside that machine's heavy, over the sync link.
  * `by` is who heavy records it as; without it, this dashboard here, and this
  * tracker there. Answers with that machine's panel, the change in it.
  */
 async function boxWrite(on, job, by = null) {
+  if (job.k === 'lend') {
+    // A machine whose claude-core or tracker is too old shows no lending, and would never answer.
+    const v = panelOf('machine', on, machinePanel);
+    if (v?.remote && !v.remote.online) throw new Error(`${v.remote.name} isn't connected.`);
+    if (!v?.lending) throw new Error('That machine cannot lend yet: update claude-core and claude-tracker on it.');
+    try { job = { k: 'lend', set: checkLending(job.set, v.lending.max) }; } catch (err) { throw Object.assign(err, { status: 400 }); }
+  }
   if (on) await ask(on, by ? { ...job, by } : job);
+  else if (job.k === 'lend') await setLending(job.set, by ?? 'claude-tracker (dashboard)');
   else if (job.k === 'prio') setPriority(job.project, job.tier, by ?? 'claude-tracker (dashboard)');
   else runNext(job.pid, by ?? 'claude-tracker (dashboard)');
   broadcast('machine', { at: Date.now() });
