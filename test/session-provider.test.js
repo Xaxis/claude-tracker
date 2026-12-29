@@ -5,13 +5,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fakeSlack } from '../fakes/slack.js';
+import { holds } from '../fakes/fixture.js';
+import { choicesIn } from '../src/providers/claude.js';
+import { checkChoices } from '../src/providers/index.js';
 
 /*
  * Two providers' sessions driven side by side by one real tracker: Claude Code
  * (the fake terminal UI) and Pal, a made-up agent that does everything its own
  * way (fakes/pal.js) and is known to the tracker only by its `session`
  * (fakes/pal-provider.js). What works for Pal here works through the interface
- * alone.
+ * alone. What a dashboard asks to offer a choice between them is kept in
+ * fixtures/providers-api.json, which other programs build against.
  */
 const REPO = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
 const FAKES = path.join(REPO, 'fakes');
@@ -57,6 +61,14 @@ async function ok(...args) {
   assert.equal(r.status, 200, `${args.slice(0, 3).join(' ')}: ${JSON.stringify(r.body)}`);
   return r.body;
 }
+const kept = {};
+/** One worth keeping: asked, checked, and recorded under a name. */
+async function rec(name, who, method, p, body, status = 200) {
+  const r = await call(who, method, p, body);
+  assert.equal(r.status, status, `${name}: ${JSON.stringify(r.body)}`);
+  kept[name] = { key: who, method, path: `/api/director${p}`, ...(body ? { body } : {}), status, response: r.body };
+  return r.body;
+}
 const event = (what, pred) => until(what, async () => (await ok('director', 'GET', '/events?after=0')).events.find(pred));
 const said = (id) => { try { return fs.readFileSync(path.join(pal, 'talks', `${id}.ndjson`), 'utf8').trim().split('\n').map((l) => JSON.parse(l)); } catch { return []; } };
 const told = (id, who = 'me') => said(id).filter((e) => e.who === who).map((e) => e.what);
@@ -66,6 +78,23 @@ const text = (m) => JSON.stringify(m?.blocks ?? []) + (m?.text ?? '');
 const inThread = (ts) => slack.posts().filter((p) => p.thread_ts === ts).map(text).join('\n');
 const buttons = (m) => m.blocks.filter((b) => b.type === 'actions').flatMap((b) => b.elements);
 const t = {};
+// As Claude Code 2.1.358 prints it.
+const HELP = `Usage: claude [options] [command] [prompt]
+
+Options:
+  --effort <level>                      Effort level for the current session
+                                        (low, medium, high, xhigh, max)
+  --environment <environment_id>        Create a new cloud session that runs on
+                                        the given self-hosted environment
+                                        (ccpool_...).
+  --fallback-model <model>              Models to fall back to when the main
+                                        model is busy or unavailable
+  --model <model>                       Model for the current session. Use an
+                                        alias for the latest model (e.g.
+                                        'fable', 'opus', or 'sonnet') or a
+                                        model's full name.
+  -n, --name <name>                     Set a display name for this session
+`;
 
 test.before(async () => {
   if (skip) return;
@@ -73,6 +102,9 @@ test.before(async () => {
   fs.writeFileSync(path.join(prof, 'settings.json'), '{}');
   fs.writeFileSync(path.join(home, '.claude.json'), '{}');
   for (const n of ['claude', 'pal']) fs.symlinkSync(process.execPath, bin(n));
+  // The program a start would find, asked only what it takes.
+  fs.mkdirSync(path.join(root, 'path'));
+  fs.writeFileSync(path.join(root, 'path', 'claude'), `#!/bin/sh\n[ "$*" = --help ] || exit 9\ncat <<'EOF'\n${HELP}EOF\n`, { mode: 0o755 });
   slack = await fakeSlack();
   fs.writeFileSync(path.join(data, 'slack.json'), JSON.stringify({ botToken: 'xoxb-test', appToken: 'xapp-test', team: 'T1', url: 'https://test.slack.com/', owner: 'U1', channel: 'C1' }), { mode: 0o600 });
   // One of the owner's, there first, on the tmux server the starts then share.
@@ -84,11 +116,12 @@ test.before(async () => {
   const ssh = path.join(root, 'ssh');
   fs.writeFileSync(ssh, '#!/bin/sh\nwhile [ $# -gt 1 ]; do shift; done\nexec sh -c "$1"\n', { mode: 0o755 });
   env = {
-    ...env0, HOME: home, CLAUDE_TRACKER_DIR: data, CLAUDE_TRACKER_NOTIFY: '0', NO_COLOR: '1', CLAUDE_TRACKER_SLACK_API: slack.api, CLAUDE_TRACKER_SSH: ssh,
+    ...env0, PATH: `${path.join(root, 'path')}:${env0.PATH}`, HOME: home, CLAUDE_TRACKER_DIR: data, CLAUDE_TRACKER_NOTIFY: '0', NO_COLOR: '1', CLAUDE_TRACKER_SLACK_API: slack.api, CLAUDE_TRACKER_SSH: ssh,
     CLAUDE_TRACKER_PANES_MS: '250', CLAUDE_TRACKER_LAUNCH: CLAUDE, CLAUDE_TRACKER_DIRECTOR_LAUNCH_S: '8,20',
     PAL_HOME: pal, PAL_LAUNCH: `PAL_HOME='${pal}' '${bin('pal')}' '${path.join(FAKES, 'pal.js')}'`,
     BOX_GPU_DIR: path.join(home, 'box-gpu'), BOX_HEAVY_DIR: path.join(home, 'box-heavy'), BOX_GPU_STATE: path.join(home, 'gpu-state'),
   };
+  spawnSync(process.execPath, [path.join(REPO, 'bin', 'cli.js'), 'sync', 'name', 'box'], { env });
   proc = spawn(process.execPath, ['--import', path.join(FAKES, 'pal-provider.js'), path.join(REPO, 'bin', 'cli.js'), 'serve', '--no-tui', '--port', String(PORT)], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   for (const s of [proc.stdout, proc.stderr]) s.on('data', (b) => { log += b; });
   await until('the tracker, its session listed', async () => (await ok('owner', 'GET', '/sessions')).sessions.some((s) => s.tmux === 'first' && s.thread));
@@ -107,6 +140,60 @@ test('with more than one to start, a start says which: none is taken for granted
   }
   const never = await call('owner', 'POST', '/sessions', { cwd: work('pal'), provider: 'pal', skipPermissions: true });
   assert.deepEqual([never.status, never.body.error], [400, 'Pal always asks']);
+});
+
+test('what each provider takes is its own to say, and a start is held to it', { skip, timeout: 90_000 }, async () => {
+  const { providers } = await rec('providers', 'owner', 'GET', '/providers');
+  assert.deepEqual(providers, [
+    { id: 'claude-code', label: 'Claude Code', installed: true,
+      models: [{ id: 'fable', label: 'Fable' }, { id: 'opus', label: 'Opus' }, { id: 'sonnet', label: 'Sonnet' }], modelsComplete: false,
+      efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+      can: { commands: ['compact', 'clear', 'model'], permissionModes: true, accounts: true, skipPermissions: true } },
+    { id: 'pal', label: 'Pal', installed: false, models: [{ id: 'small', label: 'Pal Small' }, { id: 'large', label: 'Pal Large' }], modelsComplete: true,
+      efforts: ['little', 'great'], can: { commands: [], permissionModes: false, accounts: false, skipPermissions: false } },
+  ]);
+  assert.deepEqual((await ok('director', 'GET', '/providers')).providers, providers);
+
+  const cwd = work('choices');
+  const no = async (name, body, error, who = 'owner') => assert.equal((await rec(`refused: ${name}`, who, 'POST', '/sessions', { cwd, ...body }, 400)).error, error);
+  await no('no provider named, with more than one', {}, 'provider: say which - claude-code, pal');
+  await no('a provider there is not', { provider: 'nobody' }, 'provider: one of claude-code, pal');
+  await no('an effort the provider lacks', { provider: 'claude-code', effort: 'great' }, 'effort: Claude has no great - one of low, medium, high, xhigh, max');
+  await no('a model the provider lacks, where it says them all', { provider: 'pal', model: 'opus' }, 'model: Pal has no opus - one of small, large');
+  await no('not a model name', { provider: 'claude-code', model: 'opus; ls' }, 'model: a model name, such as opus or claude-opus-5-5');
+  await no('an effort the provider lacks, to the director', { provider: 'pal', effort: 'max', ref: 'job-0' }, 'effort: Pal has no max - one of little, great', 'director');
+  assert.ok(!tmux('list-sessions', '-F', '#{session_name}').stdout.includes('choices'), 'nothing opened for any of them');
+
+  // Each told its own way; a model Claude Code's list lacks goes through.
+  const line = (name) => { const pid = tmux('list-panes', '-t', `=${name}:`, '-F', '#{pane_pid}').stdout.trim(); return spawnSync('ps', ['-ax', '-o', 'ppid=,args='], { encoding: 'utf8' }).stdout.split('\n').find((l) => l.trim().startsWith(`${pid} `)) ?? ''; };
+  const c = await rec('start with a provider, model and effort', 'owner', 'POST', '/sessions', { cwd, name: 'choice-claude', provider: 'claude-code', model: 'claude-next-9', effort: 'xhigh' });
+  assert.match(line('choice-claude'), / --model claude-next-9 --effort xhigh$/);
+  const p = await rec('start with another provider', 'director', 'POST', '/sessions', { cwd, name: 'choice-pal', provider: 'pal', model: 'large', effort: 'great', ref: 'job-c' });
+  assert.match((await ok('director', 'GET', `/sessions/${p.id}/screen`)).text, /\(large, great care, ready\)/);
+  const plain = await ok('owner', 'POST', '/sessions', { cwd, name: 'choice-none', provider: 'claude-code' });
+  assert.ok(line('choice-none').endsWith(` ${cwd}`), 'neither asked for, neither said');
+
+  // Whose each is, wherever a session is told of.
+  const { sessions } = await ok('owner', 'GET', '/sessions');
+  assert.deepEqual([c, p, plain].map((x) => sessions.find((s) => s.id === x.id).provider), ['claude-code', 'pal', 'claude-code']);
+  assert.equal((await rec('a session', 'owner', 'GET', `/sessions/${p.id}`)).provider, 'pal');
+  assert.equal((await ok('director', 'GET', '/sessions')).sessions.find((s) => s.id === p.id).provider, 'pal');
+  const e = await event('its start', (x) => x.kind === 'started' && x.session === p.id);
+  assert.equal(e.detail.provider, 'pal');
+  assert.equal((await event('the other\'s', (x) => x.kind === 'started' && x.session === c.id)).detail.provider, 'claude-code');
+  kept['event: started'] = { key: 'director', method: 'GET', path: '/api/director/events?after=<seq>', status: 200, response: { events: [e], next: e.seq } };
+  for (const x of [c, p, plain]) await ok('owner', 'POST', `/sessions/${x.id}/stop`);
+  await until('them gone', async () => (await ok('owner', 'GET', '/sessions')).sessions.every((s) => !/^choice-/.test(s.tmux)));
+  for (const n of ['claude', 'pal', 'none']) tmux('kill-session', '-t', `=choice-${n}`);
+});
+
+test('a Claude Code that says less is not guessed for', async () => {
+  assert.deepEqual(choicesIn(HELP.replace(/ *--effort[\s\S]*?(?= *--env)/, '')).efforts, []);
+  assert.deepEqual(choicesIn('Usage: claude'), { models: [], modelsComplete: false, efforts: [] });
+  const having = (efforts) => ({ session: { who: 'It', choices: async () => ({ models: [], modelsComplete: false, efforts }) } });
+  await assert.rejects(checkChoices(having([]), { effort: 'high' }), /^Error: effort: It takes none$/);
+  await assert.rejects(checkChoices(having(null), { effort: 'high' }), /^Error: effort: could not ask It which it takes$/);
+  await checkChoices(having([]), { model: 'any' });
 });
 
 test('one is started, told what to do, and heard to finish', { skip, timeout: 60_000 }, async () => {
@@ -209,19 +296,28 @@ test('it is told to quit in its own words, and its going is not a crash', { skip
   assert.deepEqual(sessions.map((s) => s.tmux).sort(), ['first', 'slack-claude', 'slack-pal'], 'and nothing else with it');
 });
 
-test('a synced machine that can\'t be told which provider is not asked: it would start its own', { skip, timeout: 60_000 }, async () => {
-  // A tracker from before starts named a provider: it answers the owner, and says here what it is asked.
-  const old = path.join(root, 'old-tracker.mjs'), heard = path.join(root, 'heard');
-  fs.writeFileSync(old, `import fs from 'node:fs';
+test('a synced machine that can\'t be told the provider or the effort is not asked: it would start without', { skip, timeout: 60_000 }, async () => {
+  // Trackers from before each: they answer the owner, and say here what they are asked.
+  const heard = path.join(root, 'heard');
+  for (const [name, id, level] of [['old', 'abcdef012345', 2], ['newer', 'abcdef012346', 3]]) {
+    const file = path.join(root, `${name}.mjs`);
+    fs.writeFileSync(file, `import fs from 'node:fs';
 const say = (m) => process.stdout.write(JSON.stringify(m) + '\\n');
-say({ t: 'hello', v: 1, id: 'abcdef012345', name: 'old', epoch: 'e1', ends: {}, console: 2 });
+say({ t: 'hello', v: 1, id: '${id}', name: '${name}', epoch: 'e1', ends: {}, console: ${level} });
 setInterval(() => say({ t: 'ping' }), 3000);
 process.stdin.on('data', (d) => fs.appendFileSync(${JSON.stringify(heard)}, d)).on('end', () => process.exit(0));
 `);
-  const add = spawnSync(process.execPath, [path.join(REPO, 'bin', 'cli.js'), 'sync', 'add', 'old.example', '--command', `'${process.execPath}' '${old}'`, '--port', String(PORT)], { env, encoding: 'utf8' });
-  assert.equal(add.status, 0, add.stdout + add.stderr);
-  await until('it connected', async () => (await ok('owner', 'GET', '/machines')).machines.some((m) => m.name === 'old' && m.online));
-  const r = await call('owner', 'POST', '/sessions', { machine: 'old', cwd: '~', provider: 'pal' });
-  assert.deepEqual([r.status, r.body.error], [409, 'old\'s tracker is too old to be told which provider: update it there']);
+    const add = spawnSync(process.execPath, [path.join(REPO, 'bin', 'cli.js'), 'sync', 'add', `${name}.example`, '--command', `'${process.execPath}' '${file}'`, '--port', String(PORT)], { env, encoding: 'utf8' });
+    assert.equal(add.status, 0, add.stdout + add.stderr);
+    await until('it connected', async () => (await ok('owner', 'GET', '/machines')).machines.some((m) => m.name === name && m.online));
+  }
+  const r = await rec('refused: a machine too old for a provider', 'owner', 'POST', '/sessions', { machine: 'old', cwd: '~', provider: 'pal' }, 409);
+  assert.equal(r.error, 'old\'s tracker is too old to be told which provider: update it there');
+  const e = await rec('refused: a machine too old for an effort', 'owner', 'POST', '/sessions', { machine: 'newer', cwd: '~', provider: 'claude-code', effort: 'high' }, 409);
+  assert.equal(e.error, 'newer\'s tracker is too old to be told which effort: update it there');
   assert.ok(fs.existsSync(heard) && !fs.readFileSync(heard, 'utf8').includes('launch'));
+});
+
+test('what a dashboard reads is as the fixture says', { skip }, () => {
+  holds(path.join(REPO, 'test', 'fixtures', 'providers-api.json'), JSON.parse(JSON.stringify(kept).replaceAll(home, '/home/you').replaceAll(root, '/tmp/tmux')));
 });

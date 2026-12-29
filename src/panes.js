@@ -623,11 +623,12 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
    * Start a provider's agent in a new tmux session in `dir`, through a shell, so
    * whatever the shell sets up for its command applies. A prompt is typed once it is ready.
    */
-  async function launch({ dir, provider = null, prompt, name: wanted = null, model = null, skipPermissions = false, env = null, tag = null, socket: on }) {
+  async function launch({ dir, provider = null, prompt, name: wanted = null, model = null, effort = null, skipPermissions = false, env = null, tag = null, socket: on }) {
     const { id, session: agent } = toStart(provider);
     // Typed into a shell: a model is a bare name, nothing else.
     if (model != null && !/^[A-Za-z0-9._[\]-]{1,64}$/.test(model)) throw new Error(`${model} is not a model name`);
-    let typed = agent.start({ model, skipPermissions });
+    if (effort != null && !/^[A-Za-z0-9_-]{1,32}$/.test(effort)) throw new Error(`${effort} is not an effort level`);
+    let typed = agent.start({ model, effort, skipPermissions });
     if (env && Object.keys(env).length) typed = withEnv(env, typed);
     const full = resolveDir(dir, [...live.values()].map((s) => s.cwd));
     let st;

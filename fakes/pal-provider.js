@@ -6,7 +6,8 @@ import { DRIVEN } from '../src/providers/index.js';
  * How Pal (pal.js) is driven: a `session` as src/providers/index.js asks for
  * one, and added to the list there when this is loaded, as with
  * `node --import fakes/pal-provider.js bin/cli.js serve`. It has no accounts,
- * no permission modes and none of the commands but the one that quits it.
+ * no permission modes and none of the commands but the one that quits it, and it
+ * says every model it takes.
  */
 const HOME = process.env.PAL_HOME;
 const STATUS = { thinking: 'busy', asking: 'waiting', ready: 'idle' };
@@ -62,9 +63,10 @@ DRIVEN.push({
     },
     clearKeys: ['C-w'],
     interruptKeys: ['ctrl-g'],
-    start({ model, skipPermissions }) {
+    choices: async () => ({ models: [{ id: 'small', label: 'Pal Small' }, { id: 'large', label: 'Pal Large' }], modelsComplete: true, efforts: ['little', 'great'] }),
+    start({ model, effort, skipPermissions }) {
       if (skipPermissions) throw new Error('Pal always asks');
-      return `${process.env.PAL_LAUNCH}${model ? ` -m ${model}` : ''}`;
+      return `${process.env.PAL_LAUNCH}${model ? ` -m ${model}` : ''}${effort ? ` --care ${effort}` : ''}`;
     },
     command: (name) => (name === 'exit' ? ':quit' : null),
   },

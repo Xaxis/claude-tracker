@@ -61,3 +61,14 @@ export const short = (s, n) => { s = String(s ?? '').replace(/\s+/g, ' ').trim()
 // eslint-disable-next-line no-control-regex
 export const stripAnsi = (s) => String(s).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '');
 export const tilde = (p) => (p.startsWith(`${HOME}/`) ? `~${p.slice(HOME.length)}` : p);
+
+/** Where a program is: on PATH, or where a user's own are put, which a service's PATH can lack. Null when it is not there. */
+export function programFile(name) {
+  const dirs = [...String(process.env.PATH ?? '').split(path.delimiter), path.join(home(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'];
+  for (const d of dirs) {
+    if (!d) continue;
+    const f = path.join(d, name);
+    try { fs.accessSync(f, fs.constants.X_OK); if (fs.statSync(f).isFile()) return f; } catch { /* not there */ }
+  }
+  return null;
+}

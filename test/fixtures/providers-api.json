@@ -1,0 +1,290 @@
+{
+  "providers": {
+    "key": "owner",
+    "method": "GET",
+    "path": "/api/director/providers",
+    "status": 200,
+    "response": {
+      "providers": [
+        {
+          "id": "claude-code",
+          "label": "Claude Code",
+          "installed": true,
+          "models": [
+            {
+              "id": "fable",
+              "label": "Fable"
+            },
+            {
+              "id": "opus",
+              "label": "Opus"
+            },
+            {
+              "id": "sonnet",
+              "label": "Sonnet"
+            }
+          ],
+          "modelsComplete": false,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "can": {
+            "commands": [
+              "compact",
+              "clear",
+              "model"
+            ],
+            "permissionModes": true,
+            "accounts": true,
+            "skipPermissions": true
+          }
+        },
+        {
+          "id": "pal",
+          "label": "Pal",
+          "installed": false,
+          "models": [
+            {
+              "id": "small",
+              "label": "Pal Small"
+            },
+            {
+              "id": "large",
+              "label": "Pal Large"
+            }
+          ],
+          "modelsComplete": true,
+          "efforts": [
+            "little",
+            "great"
+          ],
+          "can": {
+            "commands": [],
+            "permissionModes": false,
+            "accounts": false,
+            "skipPermissions": false
+          }
+        }
+      ],
+      "machine": {
+        "id": "dea4c1be08d6",
+        "name": "box",
+        "here": true
+      }
+    }
+  },
+  "refused: no provider named, with more than one": {
+    "key": "owner",
+    "method": "POST",
+    "path": "/api/director/sessions",
+    "body": {
+      "cwd": "/home/you/work/choices"
+    },
+    "status": 400,
+    "response": {
+      "error": "provider: say which - claude-code, pal"
+    }
+  },
+  "refused: a provider there is not": {
+    "key": "owner",
+    "method": "POST",
+    "path": "/api/director/sessions",
+    "body": {
+      "cwd": "/home/you/work/choices",
+      "provider": "nobody"
+    },
+    "status": 400,
+    "response": {
+      "error": "provider: one of claude-code, pal"
+    }
+  },
+  "refused: an effort the provider lacks": {
+    "key": "owner",
+    "method": "POST",
+    "path": "/api/director/sessions",
+    "body": {
+      "cwd": "/home/you/work/choices",
+      "provider": "claude-code",
+      "effort": "great"
+    },
+    "status": 400,
+    "response": {
+      "error": "effort: Claude has no great - one of low, medium, high, xhigh, max"
+    }
+  },
+  "refused: a model the provider lacks, where it says them all": {
+    "key": "owner",
+    "method": "POST",
+    "path": "/api/director/sessions",
+    "body": {
+      "cwd": "/home/you/work/choices",
+      "provider": "pal",
+      "model": "opus"
+    },
+    "status": 400,
+    "response": {
+      "error": "model: Pal has no opus - one of small, large"
+    }
+  },
+  "refused: not a model name": {
+    "key": "owner",
+    "method": "POST",
+    "path": "/api/director/sessions",
+    "body": {
+      "cwd": "/home/you/work/choices",
+      "provider": "claude-code",
+      "model": "opus; ls"
+    },
+    "status": 400,
+    "response": {
+      "error": "model: a model name, such as opus or claude-opus-5-5"
+    }
+  },
+  "refused: an effort the provider lacks, to the director": {
+    "key": "director",
+    "method": "POST",
+    "path": "/api/director/sessions",
+    "body": {
+      "cwd": "/home/you/work/choices",
+      "provider": "pal",
+      "effort": "max",
+      "ref": "job-0"
+    },
+    "status": 400,
+    "response": {
+      "error": "effort: Pal has no max - one of little, great"
+    }
+  },
+  "start with a provider, model and effort": {
+    "key": "owner",
+    "method": "POST",
+    "path": "/api/director/sessions",
+    "body": {
+      "cwd": "/home/you/work/choices",
+      "name": "choice-claude",
+      "provider": "claude-code",
+      "model": "claude-next-9",
+      "effort": "xhigh"
+    },
+    "status": 200,
+    "response": {
+      "id": "cd2fc416-1c21-4071-975c-097b652bae5e",
+      "tmux": "choice-claude",
+      "cwd": "/home/you/work/choices",
+      "pane": "%1",
+      "machine": {
+        "id": "dea4c1be08d6",
+        "name": "box",
+        "here": true
+      }
+    }
+  },
+  "start with another provider": {
+    "key": "director",
+    "method": "POST",
+    "path": "/api/director/sessions",
+    "body": {
+      "cwd": "/home/you/work/choices",
+      "name": "choice-pal",
+      "provider": "pal",
+      "model": "large",
+      "effort": "great",
+      "ref": "job-c"
+    },
+    "status": 200,
+    "response": {
+      "id": "pal-913f1aee1b77",
+      "tmux": "choice-pal",
+      "cwd": "/home/you/work/choices",
+      "ref": "job-c"
+    }
+  },
+  "a session": {
+    "key": "owner",
+    "method": "GET",
+    "path": "/api/director/sessions/pal-913f1aee1b77",
+    "status": 200,
+    "response": {
+      "id": "pal-913f1aee1b77",
+      "name": "choice-pal",
+      "title": null,
+      "tmux": "choice-pal",
+      "cwd": "/home/you/work/choices",
+      "home": "/home/you/work/choices",
+      "state": "idle",
+      "waiting": null,
+      "context": null,
+      "account": null,
+      "startedAt": null,
+      "lastActivityAt": 1798575802098,
+      "owner": "director",
+      "thread": "https://test.slack.com/archives/C1/p1700000000000004",
+      "controllable": true,
+      "socket": "/tmp/tmux/tmux.sock",
+      "pane": "%2",
+      "machine": {
+        "id": "dea4c1be08d6",
+        "name": "box",
+        "here": true
+      },
+      "provider": "pal"
+    }
+  },
+  "event: started": {
+    "key": "director",
+    "method": "GET",
+    "path": "/api/director/events?after=<seq>",
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "seq": 2,
+          "at": 1798575802144,
+          "session": "pal-913f1aee1b77",
+          "kind": "started",
+          "detail": {
+            "cwd": "/home/you/work/choices",
+            "owner": "director",
+            "tmux": "choice-pal",
+            "provider": "pal",
+            "ref": "job-c"
+          }
+        }
+      ],
+      "next": 2
+    }
+  },
+  "refused: a machine too old for a provider": {
+    "key": "owner",
+    "method": "POST",
+    "path": "/api/director/sessions",
+    "body": {
+      "machine": "old",
+      "cwd": "~",
+      "provider": "pal"
+    },
+    "status": 409,
+    "response": {
+      "error": "old's tracker is too old to be told which provider: update it there"
+    }
+  },
+  "refused: a machine too old for an effort": {
+    "key": "owner",
+    "method": "POST",
+    "path": "/api/director/sessions",
+    "body": {
+      "machine": "newer",
+      "cwd": "~",
+      "provider": "claude-code",
+      "effort": "high"
+    },
+    "status": 409,
+    "response": {
+      "error": "newer's tracker is too old to be told which effort: update it there"
+    }
+  }
+}

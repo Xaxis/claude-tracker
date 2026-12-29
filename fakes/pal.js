@@ -20,6 +20,7 @@ import crypto from 'node:crypto';
 const home = process.env.PAL_HOME;
 const id = `pal-${crypto.randomBytes(6).toString('hex')}`;
 const model = process.argv[process.argv.indexOf('-m') + 1 || Infinity] ?? 'small';
+const care = process.argv[process.argv.indexOf('--care') + 1 || Infinity];
 const running = path.join(home, 'running', `${id}.txt`);
 const talk = path.join(home, 'talks', `${id}.ndjson`);
 for (const f of [running, talk]) fs.mkdirSync(path.dirname(f), { recursive: true });
@@ -33,7 +34,7 @@ function now(s) {
   draw();
 }
 function draw() {
-  const foot = state === 'asking' ? 'PAL ASKS: run "make"?\r\n[a] allow it  [d] deny it\r\n' : `| ${input.split('\n').join('\r\n| ')}\r\n(${model}, ${state})\r\n`;
+  const foot = state === 'asking' ? 'PAL ASKS: run "make"?\r\n[a] allow it  [d] deny it\r\n' : `| ${input.split('\n').join('\r\n| ')}\r\n(${model}${care ? `, ${care} care` : ''}, ${state})\r\n`;
   process.stdout.write(`\x1b[2J\x1b[H${shown.slice(-8).map((l) => `${l}\r\n`).join('')}${foot}`);
 }
 const quit = (code) => { fs.rmSync(running, { force: true }); process.exit(code); };

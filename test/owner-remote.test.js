@@ -45,6 +45,9 @@ async function until(what, fn, ms = 30_000) {
 // Named claude, as tmux sees Claude Code, so a first question can be answered in its pane.
 fs.mkdirSync(path.join(root, 'bin'));
 fs.symlinkSync(process.execPath, path.join(root, 'bin', 'claude'));
+// What it is asked for the efforts it takes.
+fs.mkdirSync(path.join(root, 'path'));
+fs.writeFileSync(path.join(root, 'path', 'claude'), '#!/bin/sh\necho "  --effort <level>  Effort level (low, high)"\n', { mode: 0o755 });
 
 let slack;
 function machine(name, port) {
@@ -57,7 +60,7 @@ function machine(name, port) {
   // What a start runs on this machine: the fake, in this machine's own profile, a new session id each time.
   const launch = `'${path.join(root, 'bin', 'claude')}' '${FAKE}' "\${CLAUDE_CONFIG_DIR:-${prof}}" "$('${process.execPath}' -p 'crypto.randomUUID()')" "$PWD"`;
   const env = {
-    ...env0, HOME: home, CLAUDE_TRACKER_DIR: data, CLAUDE_TRACKER_NOTIFY: '0', NO_COLOR: '1', CLAUDE_TRACKER_SSH: fakeSsh,
+    ...env0, PATH: `${path.join(root, 'path')}:${env0.PATH}`, HOME: home, CLAUDE_TRACKER_DIR: data, CLAUDE_TRACKER_NOTIFY: '0', NO_COLOR: '1', CLAUDE_TRACKER_SSH: fakeSsh,
     CLAUDE_TRACKER_SLACK_API: slack.api, CLAUDE_TRACKER_PANES_MS: '250', CLAUDE_TRACKER_LAUNCH: launch, CLAUDE_TRACKER_DIRECTOR_LAUNCH_S: '8,20',
     BOX_GPU_DIR: path.join(home, 'box-gpu'), BOX_HEAVY_DIR: path.join(home, 'box-heavy'), BOX_GPU_STATE: path.join(home, 'gpu-state'),
   };
@@ -359,7 +362,11 @@ test('with no Slack here, what the owner does reaches the synced machine\'s dire
   await until('/model run, on the peer', () => prompts(t.beta.transcript).some((p) => p.includes('<command-args>opus')));
   // One started there, stopped from here.
   fs.mkdirSync(path.join(peer.home, 'work', 'delta'), { recursive: true });
-  const d = await hub.ok('POST', '/sessions', { machine: 'peer', cwd: '~/work/delta', name: 'delta-remote' });
+  const lacks = await hub.api('POST', '/sessions', { machine: 'peer', cwd: '~/work/delta', name: 'delta-remote', effort: 'max' });
+  assert.deepEqual([lacks.status, lacks.body.error], [400, 'effort: Claude has no max - one of low, high'], 'its own to say');
+  const d = await hub.ok('POST', '/sessions', { machine: 'peer', cwd: '~/work/delta', name: 'delta-remote', provider: 'claude-code', effort: 'high' });
+  assert.match(spawnSync('ps', ['-ax', '-o', 'args='], { encoding: 'utf8' }).stdout, new RegExp(`${root}/peer/work/delta --effort high`));
+  assert.equal((await hub.ok('GET', `/sessions/${d.id}`)).provider, 'claude-code');
   assert.ok(d.id, JSON.stringify(d));
   await until('delta idle', async () => (await hub.ok('GET', `/sessions/${d.id}`)).state === 'idle');
   await hub.ok('POST', `/sessions/${d.id}/stop`);

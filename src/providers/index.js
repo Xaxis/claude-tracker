@@ -1,3 +1,4 @@
+import { programFile } from './util.js';
 import claude from './claude.js';
 import codex from './codex.js';
 import gemini from './gemini.js';
@@ -81,7 +82,12 @@ export const providerLabel = (id) => providerOf(id)?.label ?? id;
  *                           when none shows
  *   clearKeys               the keys, as tmux names them, that empty that box a line at a time
  *   interruptKeys           the keys, as a person writes them, that stop a turn or leave a dialog
- *   start({ model, skipPermissions }) the command line that starts one; throws for what it can't be told
+ *   choices()               a promise of what a start may be given:
+ *                             { models: [{ id, label }], modelsComplete, efforts }
+ *                           `modelsComplete` false when it takes models its list lacks; `efforts` []
+ *                           when it takes none, null when it could not be asked. As the program
+ *                           itself says, where it can, so the answer does not go stale
+ *   start({ model, effort, skipPermissions }) the command line that starts one; throws for what it can't be told
  *   command(name, arg)      what to type for 'exit', 'compact', 'clear', 'model', 'context' or 'resume';
  *                           null for one it has not: ask, then offer it
  *   mode                    optional: { keys, read(screen) } to change its permission mode and
@@ -94,9 +100,10 @@ export const DRIVEN = [claude, ...PROVIDERS].filter((p) => p.session);
 
 /** Whose a session is that says no provider: one a tracker or a record from before they were named. */
 const BEFORE_NAMED = claude.id;
+export const providerIdOf = (id) => id ?? BEFORE_NAMED;
 
 /** How a provider's sessions are driven; null when they are not from here. */
-export const driverOf = (id) => DRIVEN.find((p) => p.id === (id ?? BEFORE_NAMED))?.session ?? null;
+export const driverOf = (id) => DRIVEN.find((p) => p.id === providerIdOf(id))?.session ?? null;
 /** What a sentence calls a provider, driven from here or not. */
 export const whoIs = (id) => driverOf(id)?.who ?? providerLabel(id);
 
@@ -106,4 +113,29 @@ export function toStart(id = null) {
   if (id == null && DRIVEN.length === 1) return DRIVEN[0];
   if (id == null) throw new Error(`provider: say which - ${names}`);
   return DRIVEN.find((p) => p.id === id) ?? (() => { throw new Error(`provider: one of ${names}`); })();
+}
+
+/** Throws unless a provider takes this model and effort: naming the ones it has, where it has said them all. */
+export async function checkChoices({ session }, { model = null, effort = null }) {
+  if (model == null && effort == null) return;
+  const { models, modelsComplete, efforts } = await session.choices();
+  if (model != null && modelsComplete && !models.some((m) => m.id === model)) throw new Error(`model: ${session.who} has no ${model} - one of ${models.map((m) => m.id).join(', ')}`);
+  if (effort == null || efforts?.includes(effort)) return;
+  if (!efforts) throw new Error(`effort: could not ask ${session.who} which it takes`);
+  throw new Error(efforts.length ? `effort: ${session.who} has no ${effort} - one of ${efforts.join(', ')}` : `effort: ${session.who} takes none`);
+}
+
+/** The commands the director's API can have typed into a session. */
+export const COMMANDS = ['compact', 'clear', 'model'];
+
+/** Every provider that can be driven, and what each can do, as its `session` says. */
+export const startable = () => Promise.all(DRIVEN.map(async ({ id, label, session }) => ({
+  id, label, installed: !!programFile(session.program), ...(await session.choices()),
+  can: {
+    commands: COMMANDS.filter((c) => session.command(c)),
+    permissionModes: !!session.mode, accounts: !!session.account, skipPermissions: takes(session, { skipPermissions: true }),
+  },
+})));
+function takes(session, options) {
+  try { session.start(options); return true; } catch { return false; }
 }

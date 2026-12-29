@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { DATA_DIR, HOME, ensureDataDir } from './paths.js';
 import { db, getMeta, setMeta } from './db.js';
 import { parseKeys } from './panes.js';
-import { driverOf, toStart, whoIs } from './providers/index.js';
+import { checkChoices, COMMANDS, driverOf, providerIdOf, startable, toStart, whoIs } from './providers/index.js';
 import { startTurns } from './turns.js';
 import { checkPriority } from './machine.js';
 import { ownerLines } from './prompts.js';
@@ -272,11 +272,11 @@ export function startDirector({ hands, log = () => {} }) {
           if (owns(before.s.sessionId)) q.move.run(s.sessionId, before.s.sessionId);
           q.renamed.run(s.sessionId, before.s.sessionId);
           emit(before.s.sessionId, 'exited', { replacedBy: s.sessionId });
-          emit(s.sessionId, 'started', { cwd: s.cwd, owner: owns(s.sessionId) ? 'director' : 'owner', replaces: before.s.sessionId, tmux: s.tmux });
+          emit(s.sessionId, 'started', { cwd: s.cwd, owner: owns(s.sessionId) ? 'director' : 'owner', replaces: before.s.sessionId, tmux: s.tmux, provider: s.provider });
         } else if (launch) {
           cameUp(v, launch);
         } else if (looked) {
-          emit(s.sessionId, 'started', { cwd: s.cwd, owner: owns(s.sessionId) ? 'director' : 'owner', tmux: s.tmux });
+          emit(s.sessionId, 'started', { cwd: s.cwd, owner: owns(s.sessionId) ? 'director' : 'owner', tmux: s.tmux, provider: s.provider });
         }
       }
       if (s.pane && byPane.has(s.pane)) q.cameUp.run(s.sessionId, byPane.get(s.pane));
@@ -320,7 +320,7 @@ export function startDirector({ hands, log = () => {} }) {
     const { s } = v;
     launches.delete(s.pane);
     q.give.run(s.sessionId, Date.now(), 'started');
-    emit(s.sessionId, 'started', { cwd: s.cwd, owner: 'director', tmux: s.tmux, ...(launch.ref ? { ref: launch.ref } : {}) });
+    emit(s.sessionId, 'started', { cwd: s.cwd, owner: 'director', tmux: s.tmux, provider: s.provider, ...(launch.ref ? { ref: launch.ref } : {}) });
     launch.came = s;
     launch.found?.(s);
     v.prompt = launch.prompt;
@@ -636,6 +636,13 @@ export function startDirector({ hands, log = () => {} }) {
     try { return toStart(body.provider ?? null); } catch (err) { throw new Refused(400, err.message); }
   }
 
+  /** The effort a start asks for; refused, as its model is, when its provider hasn't it. */
+  async function effortFor(body, provider, model) {
+    const effort = body.effort == null ? null : str(body.effort, 'effort', 32);
+    try { await checkChoices(provider, { model, effort }); } catch (err) { throw new Refused(400, err.message); }
+    return effort;
+  }
+
   async function launch(body, once = null) {
     if (paused()) throw new Refused(409, 'the owner paused the director from Slack');
     if (!bridge?.directorReady()) throw new Refused(409, 'Slack is not set up here, and nothing the director does may go unseen');
@@ -647,8 +654,9 @@ export function startDirector({ hands, log = () => {} }) {
     const prompt = body.prompt == null ? null : str(body.prompt, 'prompt', BODY_MAX);
     const provider = providerFor(body);
     const { env = null, profile = null } = accountFor(body.account ?? null, provider) ?? {};
+    const effort = await effortFor(body, provider, model);
     let r;
-    try { r = await hands.act({ op: 'launch', provider: provider.id, dir: cwd, name, model, env, ...(once ? { tag: once.tag, socket: once.socket } : {}) }); } catch (err) { throw new Refused(400, err.message); }
+    try { r = await hands.act({ op: 'launch', provider: provider.id, dir: cwd, name, model, effort, env, ...(once ? { tag: once.tag, socket: once.socket } : {}) }); } catch (err) { throw new Refused(400, err.message); }
     opened(once, r, profile);
     const l = { ref: once?.ref, provider: r.provider, pane: r.pane, socket: r.socket, tmux: r.tmux, cwd: r.dir, prompt: prompt?.trim() ? prompt : null, at: Date.now(), checking: true, profile };
     let s = await new Promise((resolve) => {
@@ -689,9 +697,10 @@ export function startDirector({ hands, log = () => {} }) {
     const model = body.model == null ? null : str(body.model, 'model', 64);
     if (model && !/^[A-Za-z0-9._[\]-]+$/.test(model)) throw new Refused(400, 'model: a model name, such as opus or claude-opus-5-5');
     const prompt = body.prompt == null ? null : str(body.prompt, 'prompt', BODY_MAX);
-    const provider = providerFor(body).id;
+    const named = providerFor(body), provider = named.id;
+    const effort = await effortFor(body, named, model);
     let r;
-    try { r = await hands.act({ op: 'launch', provider, dir: cwd, name, model, prompt: prompt?.trim() ? prompt : null, skipPermissions: !!body.skipPermissions, ...(once ? { tag: once.tag, socket: once.socket } : {}) }); } catch (err) { throw new Refused(400, err.message); }
+    try { r = await hands.act({ op: 'launch', provider, dir: cwd, name, model, effort, prompt: prompt?.trim() ? prompt : null, skipPermissions: !!body.skipPermissions, ...(once ? { tag: once.tag, socket: once.socket } : {}) }); } catch (err) { throw new Refused(400, err.message); }
     opened(once, r);
     const l = { provider, pane: r.pane, socket: r.socket, tmux: r.tmux, cwd: r.dir, at: Date.now() };
     ownerLaunches.set(r.pane, l);
@@ -811,7 +820,7 @@ export function startDirector({ hands, log = () => {} }) {
   /** A slash command, checked: what is typed for it is its provider's. */
   function commandOf(b) {
     const name = String(b.name ?? '');
-    if (!['compact', 'clear', 'model'].includes(name)) throw new Refused(400, 'name: compact, clear or model');
+    if (!COMMANDS.includes(name)) throw new Refused(400, 'name: compact, clear or model');
     const arg = b.arg == null ? '' : String(b.arg).trim();
     if (name === 'model' && !/^[A-Za-z0-9._[\]-]{1,64}$/.test(arg)) throw new Refused(400, 'model needs arg: a model name, such as opus');
     if (name !== 'model' && name !== 'compact' && arg) throw new Refused(400, `${name} takes no arg`);
@@ -918,7 +927,7 @@ export function startDirector({ hands, log = () => {} }) {
     return (Array.isArray(list) ? list : []).filter((s) => typeof s?.id === 'string').map(({ provider, ...s }) => {
       elsewhere.set(s.id, { machine: p.id, at: now, tmux: s.tmux, provider });
       // Its pane is in that machine's tmux, not one here, whatever its tracker sends.
-      return { ...s, owner: 'owner', thread: bridge?.threadOf(s.id, p.id) ?? null, socket: null, pane: null, machine: there(p) };
+      return { ...s, owner: 'owner', thread: bridge?.threadOf(s.id, p.id) ?? null, socket: null, pane: null, machine: there(p), provider: providerIdOf(provider) };
     });
   }
 
@@ -1019,7 +1028,7 @@ export function startDirector({ hands, log = () => {} }) {
     const on = `on ${hands.here().name}`;
     const id = typeof op.id === 'string' ? op.id : '';
     switch (op.ask) {
-      case 'sessions': return Promise.all((await list(true)).filter((x) => !op.id || x.sessionId === op.id).map(async (x) => ({ ...(await describe(x)), provider: x.provider })));
+      case 'sessions': return Promise.all((await list(true)).filter((x) => !op.id || x.sessionId === op.id).map((x) => describe(x)));
       case 'screen': return screenOf(drivable(await find(id, on)), !!op.ansi);
       case 'turns': return turnsOf(await find(id, on), whole(op.after, 0, Number.MAX_SAFE_INTEGER, 0), whole(op.limit, 1, 100, 20));
       case 'input': return inputTo(drivable(await find(id, on)), inputSeq(op.seq));
@@ -1082,7 +1091,7 @@ export function startDirector({ hands, log = () => {} }) {
       thread: bridge?.threadOf(s.sessionId) ?? null,
       controllable: !!s.controllable,
       ...(owner ? { socket: s.socket ?? null, pane: s.pane ?? null } : {}),
-      machine: here(),
+      machine: here(), provider: s.provider,
     };
   }
 
@@ -1168,6 +1177,7 @@ export function startDirector({ hands, log = () => {} }) {
       const ask = promptsAsk(b);
       return p ? { ...(await peerCall(p, { ask: 'prompts', ...ask }, PROMPTS_MS)), machine: there(p) } : { ...ownerLines(ask), machine: here() };
     }
+    if (a === 'providers' && !id && get) return { providers: await startable(), machine: here() };
     if (a === 'sessions' && !id && get) {
       const [sessions, lists] = await Promise.all([list(owner).then((l) => Promise.all(l.map((x) => describe(x, owner)))), owner ? peerLists() : null]);
       if (!owner) return { paused: paused(), sessions };

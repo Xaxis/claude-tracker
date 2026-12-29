@@ -1,7 +1,8 @@
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { HOME, discoverProfiles, registryEntry } from '../paths.js';
-import { readJson, short, stripAnsi, tilde } from './util.js';
+import { programFile, readJson, short, stripAnsi, tilde } from './util.js';
 
 /**
  * Anthropic's Claude Code: how its sessions are found, read and driven (the
@@ -392,6 +393,40 @@ function account(name, { envFile, profile }) {
   return { CLAUDE_CONFIG_DIR: profile, CLAUDE_CODE_OAUTH_TOKEN: token };
 }
 
+/* --- the models and efforts it takes -------------------------------------------- */
+
+/**
+ * As `claude --help` says them, the one place it lists either: every effort
+ * level, and a few of its model aliases, given as examples ("e.g."). It takes
+ * more models than those, so the list is never said to be complete.
+ */
+export function choicesIn(help) {
+  const about = (flag) => help.match(new RegExp(`^ *--${flag} <[^>]*>([\\s\\S]*?)(?=^ {1,6}-|^\\S|(?![\\s\\S]))`, 'm'))?.[1].replace(/\s+/g, ' ') ?? '';
+  const names = [...about('model').matchAll(/'([a-z][\w.[\]-]*)'/g)].map((m) => m[1]);
+  return {
+    models: names.map((id) => ({ id, label: id[0].toUpperCase() + id.slice(1) })), modelsComplete: false,
+    efforts: (about('effort').match(/\(([a-z, ]+)\)/)?.[1] ?? '').split(',').map((x) => x.trim()).filter(Boolean),
+  };
+}
+
+let asked = { key: null, answer: null };   // the program file as it was -> what it said: asked again once it is updated
+async function choices() {
+  const none = { models: [], modelsComplete: false, efforts: null };
+  let file = programFile('claude'), key;
+  if (!file) return none;
+  try { file = fs.realpathSync(file); const s = fs.statSync(file); key = `${file} ${s.size} ${s.mtimeMs}`; } catch { return none; }
+  if (asked.key !== key) {
+    const answer = new Promise((resolve) => {
+      execFile(file, ['--help'], { encoding: 'utf8', timeout: 15_000, cwd: HOME, env: { ...process.env, DISABLE_AUTOUPDATER: '1' } }, (err, out) => {
+        if (err && asked.answer === answer) asked = { key: null, answer: null };
+        resolve(err ? none : choicesIn(out));
+      }).stdin?.end();
+    });
+    asked = { key, answer };
+  }
+  return asked.answer;
+}
+
 /* --- the provider ----------------------------------------------------------------- */
 
 const COMMANDS = new Set(['compact', 'clear', 'model', 'context', 'resume', 'exit']);
@@ -418,9 +453,10 @@ export default {
     clearKeys: ['C-e', 'C-u', 'BSpace', 'Delete'],
     interruptKeys: ['esc'],
 
-    start({ model, skipPermissions }) {
+    choices,
+    start({ model, effort, skipPermissions }) {
       const base = process.env.CLAUDE_TRACKER_LAUNCH || 'claude';
-      return `${base}${skipPermissions ? ' --dangerously-skip-permissions' : ''}${model ? ` --model ${model}` : ''}`;
+      return `${base}${skipPermissions ? ' --dangerously-skip-permissions' : ''}${model ? ` --model ${model}` : ''}${effort ? ` --effort ${effort}` : ''}`;
     },
     command: (name, arg = '') => (COMMANDS.has(name) ? `/${name}${arg ? ` ${arg}` : ''}` : null),
 

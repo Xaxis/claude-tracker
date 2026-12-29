@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fakeSlack } from '../fakes/slack.js';
+import { holds } from '../fakes/fixture.js';
 
 /*
  * What a planner's service asks of the board and of a start by name, against a
@@ -242,11 +243,5 @@ test('the board\'s entries, every kind, as a planner reads them - and the fixtur
   await rec('refused: the project is off', 'director', 'POST', '/board/add', { project: 'my-app', title: 'x' }, 409);
 
   const now = JSON.parse(JSON.stringify(kept).replaceAll(root + '/home', '/home/you').replaceAll(root, '/tmp/tmux'));
-  if (process.env.UPDATE_FIXTURES) fs.writeFileSync(FIXTURE, `${JSON.stringify(now, null, 2)}\n`);
-  /** Keys and types; a list is what its members are, whichever and however many. */
-  const shape = (v) => (Array.isArray(v) ? [...new Set(v.map((x) => JSON.stringify(shape(x))))].sort()
-    : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, shape(v[k])])) : v === null ? 'null' : typeof v);
-  const there = JSON.parse(fs.readFileSync(FIXTURE, 'utf8'));
-  assert.deepEqual(Object.keys(now).sort(), Object.keys(there).sort());
-  for (const k of Object.keys(now)) assert.deepEqual(shape({ ...now[k], path: '' }), shape({ ...there[k], path: '' }), `${k}: not the shape in the fixture. If that is meant, UPDATE_FIXTURES=1, and tell whoever reads it`);
+  holds(FIXTURE, now);
 });

@@ -581,10 +581,18 @@ from there.
 - **Sessions:**
   - `GET /sessions` lists every session in tmux on this machine (the owner's
     key below sees the others too), with its state,
-    any open prompt and its choices, context use, account, owner and Slack
-    thread. It also says whether the director is paused.
-  - `POST /sessions` `{ cwd, prompt?, model?, name?, account? }` starts Claude
-    in a new tmux session, as `new` does in Slack. If Claude stops on a question
+    any open prompt and its choices, context use, account, owner, `provider` and
+    Slack thread. It also says whether the director is paused.
+  - `GET /providers` lists the agents that can be started here: `id`, `label`,
+    whether its program is `installed`, its `models` (`id` and `label`), its
+    `efforts`, and what it `can` do. Claude Code's come from `claude --help`,
+    read again when it updates. That names only a few of its models, so
+    `modelsComplete` is false and any model name may be given.
+  - `POST /sessions` `{ cwd, prompt?, provider?, model?, effort?, name?, account? }`
+    starts one in a new tmux session, as `new` does in Slack. A model or effort
+    left out is not mentioned to it, so its own default holds; an effort it
+    lacks is refused with those it has. In a session already running, `/command`
+    with `model` changes the model. If Claude stops on a question
     before it starts, such as a folder to trust, or ends before it starts, the
     session is closed and the request refused, saying why. One not up within
     30 s comes back pending: its id arrives with a `started` event, or a
@@ -710,7 +718,8 @@ director's service. Never give it to the director itself. A request with it:
   - `POST /sessions` with `machine` (a synced machine's name or id) starts the
     session there, from that machine's own profile and folders. The answer is as
     here, plus `machine`, and its `pane` names the machine:
-    `/launches/:pane` answers for it as for one here;
+    `/launches/:pane` answers for it as for one here. A tracker there too old to
+    be told a `provider` or an `effort` is not asked: 409;
   - one that isn't connected, or whose tracker is too old, is refused with a
     409 naming it, and its sessions aren't listed until it is back;
   - `POST /prompts` `{ machine, cursor?, since? }` reads what you typed to
@@ -973,7 +982,9 @@ what to type for the commands it has. What it hasn't is not offered in Slack and
 is refused by the API. With more than one agent to start, a start says which:
 `provider` in `POST /sessions`, or `new <provider> <folder>` in Slack. None is
 taken for granted. `fakes/pal-provider.js` is a small whole one, for a made-up
-agent, and `test/session-provider.test.js` drives it beside Claude Code.
+agent, and `test/session-provider.test.js` drives it beside Claude Code. What a
+dashboard needs to offer the choice is in `test/fixtures/providers-api.json`,
+as `UPDATE_FIXTURES=1` records it.
 
 None of it is mixed into Claude's numbers: an agent's call never counts toward
 a Claude account's windows, ceiling, failover or totals. Driving sessions from
