@@ -607,10 +607,10 @@ function ensureSchema(d) {
     // Added without a new version, which would have every machine sync from the start again.
     if (!d.prepare("SELECT 1 FROM pragma_table_info('director_starts') WHERE name = 'provider'").get()) d.exec("ALTER TABLE director_starts ADD COLUMN provider TEXT DEFAULT 'claude-code'");
     if (!d.prepare("SELECT 1 FROM pragma_table_info('director_starts') WHERE name = 'writes'").get()) d.exec('ALTER TABLE director_starts ADD COLUMN writes INTEGER');
-    if (!d.prepare("SELECT 1 FROM pragma_table_info('board_entries') WHERE name = 'via'").get()) {
-      d.exec(`ALTER TABLE board_entries ADD COLUMN via TEXT;
-        UPDATE board_entries SET via = substr(id, 1, instr(id, ':') - 1) WHERE substr(id, 1, instr(id, ':') - 1) IS NOT (SELECT value FROM meta WHERE key = 'machine_id')`);
-    }
+    if (!d.prepare("SELECT 1 FROM pragma_table_info('board_entries') WHERE name = 'via'").get()) d.exec('ALTER TABLE board_entries ADD COLUMN via TEXT');
+    // Those a version from before this took in, which may also have run again since: known by the machine their id names.
+    d.exec(`UPDATE board_entries SET via = substr(id, 1, instr(id, ':') - 1) WHERE via IS NULL AND EXISTS (SELECT 1 FROM meta WHERE key = 'machine_id')
+      AND substr(id, 1, instr(id, ':') - 1) IS NOT (SELECT value FROM meta WHERE key = 'machine_id')`);
     // Those synced with before this could be said go on as they did; one met from now on starts without it.
     if (!d.prepare("SELECT 1 FROM pragma_table_info('sync_machines') WHERE name = 'drives'").get()) d.exec('ALTER TABLE sync_machines ADD COLUMN drives INTEGER NOT NULL DEFAULT 0; UPDATE sync_machines SET drives = 1');
     // An index from before syncing existed has sessions and accounts no change
@@ -669,6 +669,7 @@ let _db = null;
 
 export function db() {
   if (_db) return _db;
+  if (process.env.NODE_TEST_CONTEXT && !process.env.CLAUDE_TRACKER_DIR) throw new Error('a test has to set CLAUDE_TRACKER_DIR before it loads the tracker: this would be the real index');
   ensureDataDir();
   _db = new DatabaseSync(privateDb(DB_PATH));
   _db.exec(PRAGMAS);

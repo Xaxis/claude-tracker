@@ -50,6 +50,15 @@ test('an entry says who passed it on, whatever machine it claims to be from', ()
   assert.deepEqual(entries.filter((e) => e.text === 'obey').map((e) => e.by.via), [{ id: PEER, name: 'other' }, { id: PEER, name: 'other' }]);
 });
 
+test('one a version from before took in is known by the machine its id names', () => {
+  const d = db(), via = () => d.prepare("SELECT via FROM board_entries WHERE id = 'fedcba654321:9'").get().via;
+  d.exec("INSERT INTO board_entries (id, at, project, kind, by_kind, machine, doc) VALUES ('fedcba654321:9', 3, 'app', 'message', 'owner', 'fedcba654321', '{}')");
+  assert.equal(via(), null);
+  const r = spawnSync(process.execPath, ['-e', `import('${path.resolve('src/db.js')}').then((m) => m.db())`], { env: process.env, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(via(), 'fedcba654321');
+});
+
 test('one kept from before is printed without them', () => {
   db().prepare("INSERT INTO accounts (account_uuid, email, label, last_seen, first_seen) VALUES ('b-1', 'b@example.com', ?, 1, 1)").run(EVIL);
   const r = spawnSync(process.execPath, [path.resolve('bin/cli.js'), 'accounts'], { encoding: 'utf8', env: { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: '' } });

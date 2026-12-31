@@ -1322,7 +1322,7 @@ const LONG_RUNNING = new Set(['serve', 'dash', 'tui']);
 
 export async function runCli(argv) {
   const { flags, rest } = parseArgs(argv);
-  const cmd = rest[0] ?? 'serve';
+  const cmd = flags.help ? 'help' : rest[0] ?? 'serve';
   // Names here come from transcripts and other machines, and one kept by an older version may have escapes in it.
   for (const k of ['log', 'error']) { const say = console[k].bind(console); console[k] = (...a) => say(...a.map((x) => (typeof x === 'string' ? printed(x) : x))); }
 

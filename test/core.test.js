@@ -1292,3 +1292,15 @@ test('the data folder and the index are this user\'s alone, those made before in
   assert.deepEqual(modes(), mine);
   fs.rmSync(path.dirname(path.dirname(dir)), { recursive: true, force: true });
 });
+
+test('a test that names no folder of its own is refused the real index; --help starts nothing', () => {
+  const env = { ...process.env, NODE_TEST_CONTEXT: 'child', HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'ct-none-')) };
+  delete env.CLAUDE_TRACKER_DIR; delete env.OVERLOOK_TRACKER_DIR;
+  const r = spawnSync(process.execPath, ['-e', `import('${path.resolve('src/db.js')}').then((m) => m.db())`], { env, encoding: 'utf8' });
+  assert.match(r.stderr, /has to set CLAUDE_TRACKER_DIR/);
+  const h = spawnSync(process.execPath, [path.resolve('bin/cli.js'), '--help'], { env, encoding: 'utf8', timeout: 30_000 });
+  assert.equal(h.status, 0, h.stderr);
+  assert.match(h.stdout, /sync.* drive <machine> on\|off/);
+  assert.deepEqual(fs.readdirSync(env.HOME), []);
+  fs.rmSync(env.HOME, { recursive: true });
+});
