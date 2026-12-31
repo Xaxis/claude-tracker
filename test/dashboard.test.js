@@ -52,7 +52,7 @@ const hover = `[...document.querySelectorAll('.hit, #chart rect, #windows rect, 
   return { text: t.textContent, odd: [...t.querySelectorAll('*')].filter((x) => !['DIV', 'SPAN'].includes(x.tagName)).length };
 })`;
 
-test('the page works under its policy, and markup in a model\'s name is only text', { skip }, async () => {
+test('the page works under its policy, and markup in a model\'s name is only text', { skip, timeout: 120_000 }, async () => {
   const csp = (await fetch(url)).headers.get('content-security-policy');
   assert.match(csp, /default-src 'none'.*script-src 'self'(;|$)/);
   await page.until('document.querySelector("#live-state").classList.contains("is-live") || /live/i.test(document.querySelector("#live-label").textContent)');
@@ -71,18 +71,30 @@ test('the page works under its policy, and markup in a model\'s name is only tex
   assert.deepEqual(page.problems.filter((p) => !p.includes(`${url}x`)), [], 'nothing refused or thrown');
 });
 
-test('the page can still write, and goes on after the tracker has started again', { skip }, async () => {
+test('the page can still write, and goes on after the tracker has started again', { skip, timeout: 120_000 }, async () => {
   assert.match(await page.eval('document.querySelector("meta[name=tracker-token]").content'), /^[0-9a-f]{64}$/);
   // As a page left open over a restart has it.
   await page.eval('document.querySelector("meta[name=tracker-token]").content = "0".repeat(64)');
-  const price = 'document.querySelector("#accounts input, .account input")';
-  await page.eval('[...document.querySelectorAll("button")].find((b) => b.textContent === "Set plan price").click()');
-  await page.until(price);
-  await page.eval(`${price}.value = '42'; ${price}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))`);
+  // In one go: the page draws its accounts again whenever something changes, and a field half filled in goes with that.
+  await page.eval(`(() => {
+    const button = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Set plan price');
+    const at = button.parentElement;
+    button.click();
+    const field = at.querySelector('input.plan-input');
+    field.value = '42';
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+  })()`);
   await page.until('/\\$42/.test(document.querySelector("main").textContent)');
 });
 
-test('a script put in the page does not run', { skip }, async () => {
+test('a script put in the page does not run', { skip, timeout: 120_000 }, async () => {
   await page.eval('document.body.insertAdjacentHTML("beforeend", "<img id=bad src=data:, onerror=window.ran=1>"); new Promise((r) => { document.querySelector("#bad").addEventListener("error", r); })');
   assert.equal(await page.eval('window.ran ?? null'), null);
+});
+
+test('a browser that goes away fails what waits on it, rather than holding the suite', { skip, timeout: 60_000 }, async () => {
+  const waiting = assert.rejects(page.until('false'), /went away/);
+  await page.send('Browser.close').catch(() => {});
+  await waiting;
+  await page.close();
 });
