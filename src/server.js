@@ -29,6 +29,7 @@ import { setPlanPrice } from './plans.js';
 import { cleaning, previewCleanup, runCleanup, onCleanupChange } from './cleanup.js';
 import { isTracker } from './names.js';
 import { startUpdates } from './update.js';
+import { hostAllowed, isLoopback } from './hosts.js';
 
 const WEB_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web');
 
@@ -158,10 +159,8 @@ function handleApi(req, res, url) {
  * cross-site fetch can send without asking first.
  */
 async function handleWrite(req, res, url) {
-  const host = String(req.headers.host ?? '');
-  const local = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(host);
-  const origin = req.headers.origin;
-  if (!local || (origin && origin !== `http://${host}`) || !/^application\/json\b/i.test(String(req.headers['content-type'] ?? ''))) {
+  const { host, origin } = req.headers;
+  if (!isLoopback(host) || (origin && origin !== `http://${host}`) || !/^application\/json\b/i.test(String(req.headers['content-type'] ?? ''))) {
     return sendJson(res, { error: 'writes come from the dashboard itself' }, 403);
   }
   let body = '';
@@ -278,6 +277,8 @@ export async function serve({ port = 4785, open = false, refresh, fastRefresh, a
   await serial(() => refresh({ quiet: true, reattribute: 'all' }));
 
   const server = http.createServer((req, res) => {
+    // Before anything is read: see hosts.js.
+    if (!hostAllowed(req.headers.host)) return sendJson(res, { error: 'this tracker does not answer to that name: claude-tracker hosts add <name>, for a proxy of yours' }, 403);
     let url;
     try { url = new URL(req.url, `http://${req.headers.host ?? 'localhost'}`); }
     catch { res.writeHead(400).end('Bad request'); return; }
@@ -428,7 +429,10 @@ export async function serve({ port = 4785, open = false, refresh, fastRefresh, a
       broadcast('storage', { at: Date.now() });
       for (const l of sync?.links() ?? []) l.nudgePanel?.();
     });
-    server.on('upgrade', (req, socket, head) => sync.accept(req, socket, head, advert.token));
+    server.on('upgrade', (req, socket, head) => {
+      if (!hostAllowed(req.headers.host)) return socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      return sync.accept(req, socket, head, advert.token);
+    });
   }
 
   // Driving sessions from Slack, also this process's: the bridge, where Slack

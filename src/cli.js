@@ -464,6 +464,16 @@ async function cmdService(action, flags) {
   }
 }
 
+/** The names the web server answers to, beside this machine's own. */
+async function cmdHosts([action, name]) {
+  const { allowedHosts, setHost } = await import('./hosts.js');
+  if (action === 'add' || action === 'remove') setHost(name, action === 'add');
+  else if (action) throw new Error('claude-tracker hosts [add|remove <name>]');
+  const more = allowedHosts();
+  console.log(`127.0.0.1, localhost, ::1${more.map((h) => `, ${h}`).join('')}`);
+  if (more.length) console.log(`${c.dim}Whoever reaches this machine through ${more.length === 1 ? 'that name' : 'those names'} can read everything here: the proxy has to ask who they are.${c.reset}`);
+}
+
 /** Whether this machine keeps claude-tracker and claude-core up to date, and how that last went. */
 async function cmdUpdate(action) {
   const { setUpdates, updateSummary } = await import('./update.js');
@@ -1250,6 +1260,7 @@ ${c.bold}claude-tracker${c.reset} — local usage and rate-limit tracking for Cl
   ${c.bold}where${c.reset}                       print data locations
   ${c.bold}statusline${c.reset} install|uninstall  exact limits via each profile's status line
   ${c.bold}service${c.reset} install|uninstall     run in the background at login (launchd or systemd)
+  ${c.bold}hosts${c.reset} [add|remove <name>]   names the web server answers to, for a proxy of yours in front of it
   ${c.bold}update${c.reset} [on|off]              keep this machine's claude-tracker and claude-core up to date
   ${c.bold}sync${c.reset} add <ssh-host>           sync with the tracker on another machine, over ssh
   ${c.bold}sync${c.reset} [status]|remove <host>|name <name>
@@ -1313,6 +1324,7 @@ export async function runCli(argv) {
       case 'label': cmdLabel(rest.slice(1)); break;
       case 'statusline': await cmdStatusline(rest[1] ?? 'status', flags); break;
       case 'service': await cmdService(rest[1] ?? 'status', flags); break;
+      case 'hosts': await cmdHosts(rest.slice(1)); break;
       case 'update': await cmdUpdate(rest[1] ?? 'status'); break;
       case 'sync': await cmdSync(rest[1] ?? 'status', rest.slice(2), flags); break;
       case 'failover': await refresh({ quiet: true }); await cmdFailover(rest[1] ?? 'status', rest.slice(2), flags); break;
