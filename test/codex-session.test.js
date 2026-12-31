@@ -115,8 +115,8 @@ test('what a start may be given is what its own menu lists; an effort alone is o
 
 test('one started here reads: it is never started free of its sandbox', () => {
   const typed = codex.start({ model: 'gpt-6-luna', effort: 'high' });
-  assert.match(typed, /^codex --no-daemon -s read-only -a never .* -m gpt-6-luna -c model_reasoning_effort=high$/);
-  assert.throws(() => codex.start({ skipPermissions: true }), /only reads/);
+  assert.match(typed, /^codex --no-daemon -s read-only -a never -m gpt-6-luna .*-c model_reasoning_effort=high$/);
+  assert.throws(() => codex.start({ skipPermissions: true }), /only in its sandbox/);
 });
 
 test('nor where a saved rule would let a command out of it', (t) => {

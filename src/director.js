@@ -179,7 +179,7 @@ export function startDirector({ hands, log = () => {} }) {
     move: d.prepare('UPDATE OR REPLACE director_sessions SET session_id = ? WHERE session_id = ?'),
     start: d.prepare('SELECT * FROM director_starts WHERE ref = ?'),
     begin: d.prepare('INSERT INTO director_starts (ref, at, provider, socket, cwd, prompt) VALUES (?, ?, ?, ?, ?, ?)'),
-    opened: d.prepare('UPDATE director_starts SET pane = ?, tmux = ?, cwd = ?, profile = ?, socket = ? WHERE ref = ?'),
+    opened: d.prepare('UPDATE director_starts SET pane = ?, tmux = ?, cwd = ?, profile = ?, socket = ?, writes = ? WHERE ref = ?'),
     cameUp: d.prepare('UPDATE director_starts SET session = ? WHERE ref = ?'),
     firstSaid: d.prepare('UPDATE director_starts SET prompt = NULL WHERE ref = ?'),
     renamed: d.prepare('UPDATE director_starts SET session = ? WHERE session = ?'),
@@ -542,7 +542,7 @@ export function startDirector({ hands, log = () => {} }) {
       const all = await list(true);
       const had = q.start.get(key);
       const back = had && await recall(as, had);
-      if (back) return { ...back, ref, again: true };
+      if (back) return { ...back, ...(had.writes == null ? {} : { writes: !!had.writes }), ref, again: true };
       q.oldStarts.run(Date.now() - START_KEEP_MS);
       q.forget.run(key);
       const provider = (await providerFor(body)).id;
@@ -566,7 +566,7 @@ export function startDirector({ hands, log = () => {} }) {
   /** Its pane is open: kept, so it is followed after a restart too. */
   function opened(once, r, profile = null) {
     if (!once) return;
-    q.opened.run(r.pane, r.tmux, r.dir, profile, r.socket, once.key);
+    q.opened.run(r.pane, r.tmux, r.dir, profile, r.socket, Number(r.writes), once.key);
     byPane.set(r.pane, once.key);
   }
 
@@ -619,7 +619,7 @@ export function startDirector({ hands, log = () => {} }) {
       hands.act({ op: 'marked', socket: row.socket, tag: tagOf(row.ref) }).then((mark) => {
         if (!mark) return;
         const as = row.ref.split(':', 1)[0];
-        q.opened.run(mark.pane, mark.tmux, row.cwd, row.profile, row.socket, row.ref);
+        q.opened.run(mark.pane, mark.tmux, row.cwd, row.profile, row.socket, row.writes, row.ref);
         const l = followed(as, { ...row, ...mark });
         const v = [...seen.values()].find((x) => x.s.pane === mark.pane && onServer(x.s, row));
         if (!v) return;
@@ -638,6 +638,12 @@ export function startDirector({ hands, log = () => {} }) {
     try { provider = await toStart(body.provider ?? null); } catch (err) { throw new Refused(400, err.message); }
     try { await checkReady(provider); } catch (err) { throw new Refused(409, err.message); }
     return provider;
+  }
+
+  /** Whether a start has to be able to write: refused, not started only to read, where its provider can't be let. */
+  function writesOf(body) {
+    if (body.writes != null && typeof body.writes !== 'boolean') throw new Refused(400, 'writes: true when it has to be able to write');
+    return body.writes === true;
   }
 
   /** The effort a start asks for; refused, as its model is, when its provider hasn't it. */
@@ -661,7 +667,7 @@ export function startDirector({ hands, log = () => {} }) {
     const { env = null, profile = null } = unnamed ? {} : accountFor(body.account ?? null, provider) ?? {};
     const effort = await effortFor(body, provider, model);
     let r;
-    try { r = await hands.act({ op: 'launch', provider: provider.id, dir: cwd, name, model, effort, env, ...(once ? { tag: once.tag, socket: once.socket } : {}) }); } catch (err) { throw new Refused(400, err.message); }
+    try { r = await hands.act({ op: 'launch', provider: provider.id, dir: cwd, name, model, effort, env, writes: writesOf(body), ...(once ? { tag: once.tag, socket: once.socket } : {}) }); } catch (err) { throw new Refused(err.status ?? 400, err.message); }
     opened(once, r, profile);
     const l = { ref: once?.ref, provider: r.provider, pane: r.pane, socket: r.socket, tmux: r.tmux, cwd: r.dir, prompt: prompt?.trim() ? prompt : null, at: Date.now(), checking: true, profile };
     let s = await new Promise((resolve) => {
@@ -679,7 +685,7 @@ export function startDirector({ hands, log = () => {} }) {
       }
       l.checking = false;   // followed from here on: launch_failed if it never comes up
     }
-    return { id: s?.sessionId ?? null, tmux: r.tmux, cwd: r.dir, ...(s ? {} : { pending: 'not up yet: its id comes with the started event, or launch_failed says why not' }) };
+    return { id: s?.sessionId ?? null, tmux: r.tmux, cwd: r.dir, writes: r.writes, ...(s ? {} : { pending: 'not up yet: its id comes with the started event, or launch_failed says why not' }) };
   }
 
   /* --- the owner, from Overlook ------------------------------------------------- */
@@ -705,7 +711,7 @@ export function startDirector({ hands, log = () => {} }) {
     const named = await providerFor(body), provider = named.id;
     const effort = await effortFor(body, named, model);
     let r;
-    try { r = await hands.act({ op: 'launch', provider, dir: cwd, name, model, effort, prompt: prompt?.trim() ? prompt : null, skipPermissions: !!body.skipPermissions, ...(once ? { tag: once.tag, socket: once.socket } : {}) }); } catch (err) { throw new Refused(400, err.message); }
+    try { r = await hands.act({ op: 'launch', provider, dir: cwd, name, model, effort, prompt: prompt?.trim() ? prompt : null, skipPermissions: !!body.skipPermissions, writes: writesOf(body), asks: true, ...(once ? { tag: once.tag, socket: once.socket } : {}) }); } catch (err) { throw new Refused(err.status ?? 400, err.message); }
     opened(once, r);
     const l = { provider, pane: r.pane, socket: r.socket, tmux: r.tmux, cwd: r.dir, at: Date.now() };
     ownerLaunches.set(r.pane, l);
@@ -715,15 +721,15 @@ export function startDirector({ hands, log = () => {} }) {
     while (Date.now() < end) {
       hands.wake();
       const s = up(hands.sessions());
-      if (s) { ownerLaunches.delete(r.pane); return { id: s.sessionId, tmux: r.tmux, cwd: r.dir, pane: r.pane }; }
+      if (s) { ownerLaunches.delete(r.pane); return { id: s.sessionId, tmux: r.tmux, cwd: r.dir, pane: r.pane, writes: r.writes }; }
       // Its shell shows first, for a moment, before the agent: only looked at once that has had time to draw.
       const since = Date.now() - l.at;
       const x = since > 2500 ? await early(l).catch(() => null) : null;
       if (x?.state === 'ended' && since > 10_000) { await settled(l, x); throw new Refused(409, x.why); }
-      if (x?.state === 'asking') return { id: null, tmux: r.tmux, cwd: r.dir, pane: r.pane, asks: { text: x.text, choices: x.choices } };
+      if (x?.state === 'asking') return { id: null, tmux: r.tmux, cwd: r.dir, pane: r.pane, writes: r.writes, asks: { text: x.text, choices: x.choices } };
       await new Promise((res) => setTimeout(res, 500));
     }
-    return { id: null, tmux: r.tmux, cwd: r.dir, pane: r.pane, pending: 'not up yet: GET /launches/<pane> says how it is getting on' };
+    return { id: null, tmux: r.tmux, cwd: r.dir, pane: r.pane, writes: r.writes, pending: 'not up yet: GET /launches/<pane> says how it is getting on' };
   }
 
   /** A pane the owner started, before the agent is up: up (with its id), starting, asking (what, and the choices), or ended. */

@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { DATA_DIR, ensureDataDir } from './paths.js';
 import { db } from './db.js';
 import { projectOf } from './machine.js';
-import { checkChoices, checkReady, DRIVEN, driverOf, whoIs } from './providers/index.js';
+import { checkChoices, checkReady, DRIVEN, driverOf, whoIs, whyReadOnly } from './providers/index.js';
 import { handoff } from './handoff.js';
 
 /**
@@ -67,8 +67,9 @@ export async function setFallback({ project = null, mode, provider = null, model
     if (typeof model !== 'string' || !/^[A-Za-z0-9._[\]-]{1,64}$/.test(model)) no(400, `model: which of ${p.session.who}'s it may go to`);
     if (effort != null && typeof effort !== 'string') no(400, 'effort: a level, or left out');
     if (!Number.isInteger(waitMin) || waitMin < 0 || waitMin > 7 * 24 * 60) no(400, 'waitMin: minutes, at most a week');
-    if (p.session.readOnly) no(409, `${p.session.who} can't take over work: ${p.session.readOnly}`);
     try { await checkReady(p); } catch (err) { no(409, err.message); }
+    const why = await whyReadOnly(p, { model, effort });
+    if (why) no(409, `${p.session.who} can't take over work: ${why}`);
     try { await checkChoices(p, { model, effort }); } catch (err) { no(400, err.message); }
     next = { mode, provider: p.id, model, effort, waitMin };
   }
@@ -176,9 +177,9 @@ export function startFallback({ sessions, act, standing, director, bridge, tell,
   async function unable(s, to) {
     const p = DRIVEN.find((x) => x.id === to.provider);
     if (!p) return `there is no ${to.provider} here`;
-    if (p.session.readOnly) return p.session.readOnly;
     try { await checkReady(p); await checkChoices(p, to); } catch (err) { return err.message; }
-    return director.cannot(s.sessionId, p);
+    const why = await whyReadOnly(p, { dir: placeOf(s), model: to.model, effort: to.effort, asks: !director.owns(s.sessionId) });
+    return why ? `${p.session.who} can only read there: ${why}` : director.cannot(s.sessionId, p);
   }
 
   /** What the owner may be typing in: something in its input box, or a terminal on it used in the last minutes. */
@@ -276,7 +277,7 @@ export function startFallback({ sessions, act, standing, director, bridge, tell,
     const ref = `fallback-${r.id}-${r.tries}`;   // its own name for each try, so a restart never starts a second
     const had = director.started(r.owner, ref);
     if (!had?.pane) {   // never opened, or not known to be: asking again finds one that was
-      const a = await director.start(r.owner, ref, { cwd: r.cwd, provider: r.to_provider, model: r.model, effort: r.effort, prompt: r.handoff, name: (r.name ?? r.project ?? '').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 40) || null }, r.socket);
+      const a = await director.start(r.owner, ref, { cwd: r.cwd, provider: r.to_provider, model: r.model, effort: r.effort, prompt: r.handoff, writes: true, name: (r.name ?? r.project ?? '').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 40) || null }, r.socket);
       if (a.id) return done(r, a);
       const why = a.asks ? `it asks something before it starts, in tmux session ${a.tmux}` : null;
       const next = set(r.id, { to_tmux: a.tmux, status: 'starting', why });

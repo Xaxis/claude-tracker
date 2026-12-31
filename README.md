@@ -491,7 +491,8 @@ A project's own setting wins. It moves only when all of this holds:
   longer than `--wait` (60 minutes unless changed). For a provider that does not
   say when its limit resets, once it has already waited that long;
 - the other provider is signed in and may do the work. One that may only read,
-  as Codex is today, is refused when you set it;
+  as Codex may be ([when it may write](#when-codex-may-write)), is refused when
+  you set it, and looked at again for the folder before anything is stopped;
 - you are not at it: nothing is typed in its input box, and no terminal showing
   it was used in the last five minutes;
 - it runs in a tmux pane the tracker can type into.
@@ -652,13 +653,16 @@ from there.
     someone signs in to it on this machine (null: it does not say), and `steps`
     is what is left to do, `{ what, run, why }`, `run` the command for it: until
     it is signed in a start is refused with them. `readOnly`, when not null, says
-    why one started here may only read: don't offer it work that writes.
+    why one started here may only read: don't offer it work that writes. It is
+    found out anew each time, and again for the folder when one is started.
     A start that names no provider goes to the only one signed in that can
     write; with several it is refused, naming them.
-  - `POST /sessions` `{ cwd, prompt?, provider?, model?, effort?, name?, account? }`
+  - `POST /sessions` `{ cwd, prompt?, provider?, model?, effort?, name?, account?, writes? }`
     starts one in a new tmux session, as `new` does in Slack. A model or effort
     left out is not mentioned to it, so its own default holds; an effort it
-    lacks is refused with those it has. In a session already running, `/command`
+    lacks is refused with those it has. `writes: true` is for work that has to
+    write: where the agent may only read, the start is refused (409) with the
+    reason, not begun. The answer's `writes` says whether it may. In a session already running, `/command`
     with `model` changes the model. If Claude stops on a question
     before it starts, such as a folder to trust, or ends before it starts, the
     session is closed and the request refused, saying why. One not up within
@@ -1057,17 +1061,45 @@ yet: they are counted and listed, not driven.
 
 **Codex** (0.180 or later) has to be installed (`npm install -g @openai/codex`)
 and signed in (`codex login`) on the machine it runs on; a start says so until it
-is. One started from here only reads: it runs in Codex's own read-only sandbox
-and cannot ask to leave it. A start is refused where a rule saved in its
-`rules/` lets a command out ("don't ask again" saves one), and an MCP server you
-gave it still runs outside the sandbox. `skipPermissions` is refused too, as nothing yet
-stops it from running what the guards on your other agents would stop. One you
+is. One started from here only reads, in Codex's own read-only sandbox, unless
+the start says it has to write (below). A start is refused where a rule saved in
+its `rules/` lets a command out ("don't ask again" saves one), and an MCP server
+you gave it still runs outside the sandbox. `skipPermissions` is always refused. One you
 start yourself keeps your settings, and is followed and driven the same, its
 approvals and all, if you start it with `codex --no-daemon`: with its shared
 background server, that server holds the session and not the pane. On Linux its
 sandbox needs `bwrap` allowed to make namespaces ([Codex's page on
 it](https://developers.openai.com/codex/concepts/sandboxing)); without that
 it runs no command at all, and `GET /providers` says so.
+
+##### When Codex may write
+
+With `writes: true`, or taking over from another provider, and only when all of
+this is seen to hold, for that folder and those flags, at that start:
+
+- claude-core's `codex-guard check` says its guard holds there. Without
+  claude-core, a Codex started here only reads;
+- its sandbox runs a command there, which can write in the folder and cannot in
+  its `.git`, your home, Codex's own home, the guard or the tracker's data;
+- no MCP server is on. Each runs outside both the sandbox and the guard. Codex's
+  apps, plugins, browser and computer use are turned off for the session;
+- no saved rule lets a command out of the sandbox;
+- the project has no `.codex` folder of its own, there or above.
+
+An error, no answer in 20 seconds or one not understood counts as no, and the
+start is refused with every reason. Then it runs with `-s workspace-write`: it
+can write in its folder and a temporary one of its own, not in `/tmp`, with no
+network. It never has full access.
+
+**It cannot commit by itself.** Codex keeps `.git` read-only, in a worktree the
+repository's too, and that is left so. A commit has to create files in the same
+folder as git's settings and hooks, and one file put there makes your next `git
+status` run a command outside the sandbox. So a commit is a question. One you
+started, or that took over from yours, asks you (`-a on-request`), in its thread
+or your dashboard, and what you allow runs outside the sandbox, past the guard
+first. Choosing "don't ask again" saves a rule, after which it only reads until
+you take that out. One the director started has no person at it, so it never asks
+(`-a never`): it leaves its work uncommitted, for whoever gave it out.
 
 An agent that runs in a terminal joins by getting a `session`: which of its
 sessions are running and in which tmux pane, how its transcript reads, what its

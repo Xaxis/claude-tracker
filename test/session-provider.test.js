@@ -336,7 +336,7 @@ test('it is told to quit in its own words, and its going is not a crash', { skip
 test('a synced machine that can\'t be told the provider or the effort is not asked: it would start without', { skip, timeout: 60_000 }, async () => {
   // Trackers from before each: they answer the owner, and say here what they are asked.
   const heard = path.join(root, 'heard');
-  for (const [name, id, level] of [['old', 'abcdef012345', 2], ['newer', 'abcdef012346', 3]]) {
+  for (const [name, id, level] of [['old', 'abcdef012345', 2], ['newer', 'abcdef012346', 3], ['recent', 'abcdef012347', 4]]) {
     const file = path.join(root, `${name}.mjs`);
     fs.writeFileSync(file, `import fs from 'node:fs';
 const say = (m) => process.stdout.write(JSON.stringify(m) + '\\n');
@@ -352,6 +352,8 @@ process.stdin.on('data', (d) => fs.appendFileSync(${JSON.stringify(heard)}, d)).
   assert.equal(r.error, 'old\'s tracker is too old to be told which provider: update it there');
   const e = await rec('refused: a machine too old for an effort', 'owner', 'POST', '/sessions', { machine: 'newer', cwd: '~', provider: 'claude-code', effort: 'high' }, 409);
   assert.equal(e.error, 'newer\'s tracker is too old to be told which effort: update it there');
+  const w = await call('owner', 'POST', '/sessions', { machine: 'recent', cwd: '~', provider: 'claude-code', effort: 'high', writes: true });
+  assert.deepEqual([w.status, w.body.error], [409, 'recent\'s tracker is too old to be told that it has to write: update it there']);
   assert.ok(fs.existsSync(heard) && !fs.readFileSync(heard, 'utf8').includes('launch'));
 });
 

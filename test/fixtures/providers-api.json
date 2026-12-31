@@ -64,7 +64,7 @@
               "why": "bwrap: Operation not permitted"
             }
           ],
-          "readOnly": "nothing yet stops a Codex started here from running what must not be run, so it may read and not write",
+          "readOnly": "nothing here stops a Codex from running what must not be run: claude-core's codex-guard is not installed. Also, its sandbox can run no command here: it failed (1) and said nothing. Also, its MCP servers could not be listed: it failed (1) and said nothing",
           "models": [
             {
               "id": "gpt-a",
@@ -133,7 +133,7 @@
         }
       ],
       "machine": {
-        "id": "de220e652974",
+        "id": "a1aa96892757",
         "name": "box",
         "here": true
       }
@@ -247,12 +247,13 @@
     },
     "status": 200,
     "response": {
-      "id": "d0251f1a-8232-4bd2-a75e-07b7136c5724",
+      "id": "d36e4ec3-f5fc-4c5a-87b3-5d090d3d3584",
       "tmux": "choice-claude",
       "cwd": "/home/you/work/choices",
       "pane": "%1",
+      "writes": true,
       "machine": {
-        "id": "de220e652974",
+        "id": "a1aa96892757",
         "name": "box",
         "here": true
       }
@@ -272,19 +273,20 @@
     },
     "status": 200,
     "response": {
-      "id": "pal-c9034792b2cd",
+      "id": "pal-7efe37f1de17",
       "tmux": "choice-pal",
       "cwd": "/home/you/work/choices",
+      "writes": true,
       "ref": "job-c"
     }
   },
   "a session": {
     "key": "owner",
     "method": "GET",
-    "path": "/api/director/sessions/pal-c9034792b2cd",
+    "path": "/api/director/sessions/pal-7efe37f1de17",
     "status": 200,
     "response": {
-      "id": "pal-c9034792b2cd",
+      "id": "pal-7efe37f1de17",
       "name": "choice-pal",
       "title": null,
       "tmux": "choice-pal",
@@ -295,14 +297,14 @@
       "context": null,
       "account": null,
       "startedAt": null,
-      "lastActivityAt": 1798582991916,
+      "lastActivityAt": 1798736705914,
       "owner": "director",
-      "thread": "https://test.slack.com/archives/C1/p1700000000000003",
+      "thread": "https://test.slack.com/archives/C1/p1700000000000004",
       "controllable": true,
       "socket": "/tmp/tmux/tmux.sock",
       "pane": "%2",
       "machine": {
-        "id": "de220e652974",
+        "id": "a1aa96892757",
         "name": "box",
         "here": true
       },
@@ -318,8 +320,8 @@
       "events": [
         {
           "seq": 2,
-          "at": 1798582992087,
-          "session": "pal-c9034792b2cd",
+          "at": 1798736706108,
+          "session": "pal-7efe37f1de17",
           "kind": "started",
           "detail": {
             "cwd": "/home/you/work/choices",

@@ -666,12 +666,12 @@ function startDriving({ sync, log }) {
 
   /** Ask a machine whose sessions come through here to do something to one. */
   const remoteAct = (link, ms = 30_000) => (op) => new Promise((resolve, reject) => {
-    // One from before starts named a provider, or an effort, would start without it and not say so.
+    // One from before starts named a provider, or an effort, or had to write, would start without it and not say so.
     if (op.op === 'launch' || op.ask === 'launch') {
-      const { provider, effort } = op.body ?? op;
-      const lost = provider != null && !(link.peer.console >= 3) ? 'provider' : effort != null && !(link.peer.console >= 4) ? 'effort' : null;
+      const { provider, effort, writes } = op.body ?? op;
+      const lost = provider != null && !(link.peer.console >= 3) ? 'which provider' : effort != null && !(link.peer.console >= 4) ? 'which effort' : writes && !(link.peer.console >= 5) ? 'that it has to write' : null;
       if (lost) {
-        reject(Object.assign(new Error(`${link.peer.name}'s tracker is too old to be told which ${lost}: update it there`), { status: 409 }));
+        reject(Object.assign(new Error(`${link.peer.name}'s tracker is too old to be told ${lost}: update it there`), { status: 409 }));
         return;
       }
     }

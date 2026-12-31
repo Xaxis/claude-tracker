@@ -40,7 +40,7 @@ export const PROTOCOL = 1;
  * lists its sessions, shows, types into and starts them for the owner's key on
  * the other machine (director.js). A tracker from before says nothing of it.
  */
-export const CONSOLE = 4;   // 2: a start's `ref` is kept; 3: so is its `provider`; 4: so is its `effort`
+export const CONSOLE = 5;   // 2: a start's `ref` is kept; 3: so is its `provider`; 4: so is its `effort`; 5: and its `writes`
 const POLL_MS = 2_000;
 const PING_MS = 15_000;
 const PANEL_MS = 4_000;

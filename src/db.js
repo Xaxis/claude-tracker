@@ -579,7 +579,8 @@ CREATE TABLE IF NOT EXISTS director_starts (
   profile TEXT,
   prompt  TEXT,                            -- its first message, until that is typed
   session TEXT,                            -- once it is up
-  provider TEXT DEFAULT 'claude-code'      -- whose; one kept by a tracker that did not say was Claude Code's
+  provider TEXT DEFAULT 'claude-code',     -- whose; one kept by a tracker that did not say was Claude Code's
+  writes  INTEGER                          -- whether it was started so it may write; null: by a tracker that did not say
 );
 `;
 
@@ -603,6 +604,7 @@ function ensureSchema(d) {
     d.exec(SCHEMA);
     // Added without a new version, which would have every machine sync from the start again.
     if (!d.prepare("SELECT 1 FROM pragma_table_info('director_starts') WHERE name = 'provider'").get()) d.exec("ALTER TABLE director_starts ADD COLUMN provider TEXT DEFAULT 'claude-code'");
+    if (!d.prepare("SELECT 1 FROM pragma_table_info('director_starts') WHERE name = 'writes'").get()) d.exec('ALTER TABLE director_starts ADD COLUMN writes INTEGER');
     // An index from before syncing existed has sessions and accounts no change
     // was ever logged for; log them all once, so a peer's first sync gets them.
     if (!logged) {

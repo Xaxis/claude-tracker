@@ -90,15 +90,21 @@ export const providerLabel = (id) => providerOf(id)?.label ?? id;
  *                           `steps` what the owner has still to do, `run` the command for it. Not
  *                           signed in, a start is refused with them, and one that names no provider
  *                           is not asked whether it meant this one
- *   readOnly                optional: why one started here may only read; what it is not to be offered for
+ *   readOnly({ dir, model, effort, asks }) optional: a promise of null, when one started so may write
+ *                           in `dir`, or why it may not. It can change from one moment to the next,
+ *                           so it is asked before every start that writes and never kept. With no
+ *                           `dir`, whether one could anywhere here. Whatever goes wrong in finding
+ *                           out is a reason. Without it, one always may
  *   choices()               a promise of what a start may be given:
  *                             { models: [{ id, label, efforts? }], modelsComplete, efforts }
  *                           a model's own `efforts` where they differ by model;
  *                           `modelsComplete` false when it takes models its list lacks; `efforts` []
  *                           when it takes none, null when it could not be asked. As the program
  *                           itself says, where it can, so the answer does not go stale
- *   start({ model, effort, skipPermissions, dir, board }) the command line that starts one, to be run in
- *                           `dir`; throws for what it can't be told
+ *   start({ model, effort, skipPermissions, dir, board, writes, asks }) the command line that starts
+ *                           one, to be run in `dir`; throws for what it can't be told. One with
+ *                           `readOnly` starts only to read unless `writes`, given once that has said
+ *                           null for the same; `asks` when a person is there to answer what it asks
  *   board                   optional: true when `start` can give it the board (board.js), asked with `board: true`
  *   command(name, arg)      what to type for 'exit', 'compact', 'clear', 'model', 'context' or 'resume';
  *                           null for one it has not: ask, then offer it
@@ -128,14 +134,21 @@ export const whoIs = (id) => driverOf(id)?.who ?? providerLabel(id);
 
 const readiness = async ({ session }) => (await session.ready?.()) ?? { signedIn: null, steps: [] };
 
+/** Why one of a provider's (or a `session`'s) may not write, as asked now; null when it may. */
+export async function whyReadOnly({ session, readOnly = session?.readOnly }, ask = {}) {
+  if (!readOnly) return null;
+  try { return await readOnly(ask); } catch (err) { return err.message || 'it could not be found out'; }
+}
+
 /** The provider a start names, or the only one signed in here whose sessions can do more than read. */
 export async function toStart(id = null) {
   if (id != null) return DRIVEN.find((p) => p.id === id) ?? (() => { throw new Error(`provider: one of ${DRIVEN.map((p) => p.id).join(', ')}`); })();
   const could = [];
   for (const p of DRIVEN) if ((await readiness(p)).signedIn !== false) could.push(p);
-  const able = could.filter((p) => !p.session.readOnly);
-  if (able.length === 1) return able[0];
   if (could.length === 1) return could[0];
+  const whys = await Promise.all(could.map((p) => whyReadOnly(p)));
+  const able = could.filter((_, i) => !whys[i]);
+  if (able.length === 1) return able[0];
   throw new Error(`provider: say which - ${(could.length ? could : DRIVEN).map((p) => p.id).join(', ')}`);
 }
 
@@ -162,7 +175,7 @@ export const COMMANDS = ['compact', 'clear', 'model'];
 
 /** Every provider that can be driven, and what each can do, as its `session` says. */
 export const startable = () => Promise.all(DRIVEN.map(async ({ id, label, session }) => ({
-  id, label, installed: !!programFile(session.program), ...(await readiness({ session })), readOnly: session.readOnly ?? null, ...(await session.choices()),
+  id, label, installed: !!programFile(session.program), ...(await readiness({ session })), readOnly: await whyReadOnly({ session }), ...(await session.choices()),
   can: {
     commands: COMMANDS.filter((c) => session.command(c)),
     permissionModes: !!session.mode, accounts: !!session.account, skipPermissions: takes(session, { skipPermissions: true }), board: !!session.board,

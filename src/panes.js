@@ -7,7 +7,7 @@ import { isOn } from './board.js';
 import { db } from './db.js';
 import { projectOf } from './machine.js';
 import { DATA_DIR, ensureDataDir, HOME } from './paths.js';
-import { checkReady, DRIVEN, driverOf, toStart } from './providers/index.js';
+import { checkReady, DRIVEN, driverOf, toStart, whyReadOnly } from './providers/index.js';
 import { stripAnsi } from './providers/util.js';
 
 /**
@@ -654,7 +654,7 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
    * Start a provider's agent in a new tmux session in `dir`, through a shell, so
    * whatever the shell sets up for its command applies. A prompt is typed once it is ready.
    */
-  async function launch({ dir, provider = null, prompt, name: wanted = null, model = null, effort = null, skipPermissions = false, env = null, tag = null, socket: on }) {
+  async function launch({ dir, provider = null, prompt, name: wanted = null, model = null, effort = null, skipPermissions = false, env = null, tag = null, socket: on, writes = false, asks = false }) {
     const starting = await toStart(provider);
     const { id, session: agent } = starting;
     await checkReady(starting);
@@ -665,7 +665,9 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
     let st;
     try { st = fs.statSync(full); } catch { throw new Error(`${dir} does not exist`); }
     if (!st.isDirectory()) throw new Error(`${dir} is not a directory`);
-    let typed = agent.start({ model, effort, skipPermissions, dir: full, ...(agent.board && isOn(projectOf(fs.realpathSync(full))) ? { board: true } : {}) });
+    const why = writes ? await whyReadOnly(starting, { dir: full, model, effort, asks }) : null;
+    if (why) throw Object.assign(new Error(`${agent.who} can only read there: ${why}`), { status: 409 });
+    let typed = agent.start({ model, effort, skipPermissions, dir: full, ...(writes ? { writes, asks } : {}), ...(agent.board && isOn(projectOf(fs.realpathSync(full))) ? { board: true } : {}) });
     if (env && Object.keys(env).length) typed = withEnv(env, typed);
     // On the tmux server the sessions here already use.
     let socket = on !== undefined ? on : [...live.values()].find((s) => s.pane)?.socket ?? null;
@@ -684,7 +686,7 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
     if (prompt?.trim()) launched.set(pane, { prompt, socket, at: Date.now() });
     made.set(pane, { at: Date.now(), provider: id });
     for (const [p, m] of made) if (Date.now() - m.at > 15 * 60_000) made.delete(p);
-    return { provider: id, tmux: name, pane, socket, dir: full };
+    return { provider: id, tmux: name, pane, socket, dir: full, writes: writes || !agent.readOnly };
   }
 
   /**

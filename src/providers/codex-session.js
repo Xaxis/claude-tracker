@@ -1,7 +1,10 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { candidates } from './processes.js';
+import { DATA_DIR } from '../paths.js';
+import { CORES } from '../names.js';
 import { home, ms, programFile, short, stripAnsi, tilde } from './util.js';
 
 /**
@@ -283,11 +286,11 @@ function inputBox(raw) {
 
 /* --- what a start may be given, and whether it can -------------------------------- */
 
-const ask = (args, timeout = 15_000) => new Promise((resolve) => {
-  const file = programFile('codex');
-  if (!file) return resolve({ file, err: new Error('not installed'), out: '' });
-  execFile(file, args, { encoding: 'utf8', timeout, cwd: home(), maxBuffer: 32 << 20 }, (err, out, errOut) => resolve({ file, err, out, errOut })).stdin?.end();
+const run = (file, args, { timeout = 15_000, cwd = home(), env = process.env } = {}) => new Promise((resolve) => {
+  if (!file) return resolve({ err: new Error('not installed'), out: '' });
+  execFile(file, args, { encoding: 'utf8', timeout, cwd, env, maxBuffer: 32 << 20 }, (err, out, errOut) => resolve({ err, out, errOut })).stdin?.end();
 });
+const ask = (args, how) => run(programFile('codex'), args, how);
 
 /** The models its own menu lists, each with the efforts it takes. */
 export function choicesIn(text) {
@@ -329,7 +332,7 @@ async function ready() {
  * decision allows.
  */
 export function freeing(dir) {
-  const folders = [path.join(process.env.CODEX_HOME || path.join(home(), '.codex')), '/etc/codex'];
+  const folders = [codexHome(), '/etc/codex'];
   for (let d = dir ? path.resolve(dir) : null; d; d = path.dirname(d) === d ? null : path.dirname(d)) folders.push(path.join(d, '.codex'));
   const out = [];
   for (const f of new Set(folders)) {
@@ -344,6 +347,93 @@ export function freeing(dir) {
     }
   }
   return out;
+}
+
+/* --- whether one may write ---------------------------------------------------------- */
+
+const codexHome = () => path.resolve(process.env.CODEX_HOME || path.join(home(), '.codex'));
+const real = (p) => { try { return fs.realpathSync(p); } catch { return p; } };
+const quoted = (s) => (/^[\w./=-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
+
+const settings = ({ effort }) => ['-c', 'check_for_update_on_startup=false', ...(effort ? ['-c', `model_reasoning_effort=${effort}`] : [])];
+/**
+ * What one that writes is started with besides, over whatever its settings say:
+ * its folder and a temporary one of its own to write in, no others and no
+ * network; a person, not a model, to answer what it asks; and none of what
+ * Codex has that acts outside its sandbox and its hooks.
+ */
+const WRITES = ['-c', 'sandbox_mode="workspace-write"', '-c', 'sandbox_workspace_write.writable_roots=[]', '-c', 'sandbox_workspace_write.network_access=false',
+  '-c', 'sandbox_workspace_write.exclude_slash_tmp=true', '-c', 'approvals_reviewer="user"',
+  ...['apps', 'plugins', 'browser_use', 'computer_use', 'skill_mcp_dependency_install'].flatMap((f) => ['--disable', f])];
+
+/**
+ * Every flag of one that writes in `dir`. Codex would ask first whether to
+ * trust the folder, which is whether to take up settings kept in it: servers,
+ * hooks and rules no check had seen. Where it has none (`own`) there is
+ * nothing in that to ask, so it is answered here, for this start alone.
+ */
+const writing = ({ dir, effort }) => [...settings({ effort }), ...WRITES, '-c', `projects={${JSON.stringify(real(dir))}={trust_level="trusted"}}`];
+
+/** Settings for Codex kept in the folder, or above it: not looked at here, so none may be there. */
+function own(dir) {
+  const homes = [codexHome(), path.join(home(), '.codex')].map(real);
+  for (let d = real(dir); ; d = path.dirname(d)) {
+    const f = path.join(d, '.codex');
+    if (!homes.includes(real(f)) && fs.existsSync(f)) return `${tilde(f)} holds settings of the project's own, which could undo what was looked at`;
+    if (d === path.dirname(d)) return null;
+  }
+}
+
+const guardFile = () => CORES.map((n) => path.join(home(), '.claude', n, 'bin', 'codex-guard')).find((f) => fs.existsSync(f)) ?? null;
+const LOOK_MS = 20_000;
+const failed = ({ err, out, errOut }) => (err.killed ? `no answer in ${LOOK_MS / 1000} s` : short((errOut || out).replace(/^WARNING:.*$/gm, '').trim() || (typeof err.code === 'number' ? `it failed (${err.code}) and said nothing` : err.message), 200));
+
+/** claude-core's word that its guard holds for a Codex of this home, folder and flags: null, or why it does not. */
+async function unguarded(dir, flags) {
+  const guard = guardFile();
+  if (!guard) return 'nothing here stops a Codex from running what must not be run: claude-core\'s codex-guard is not installed';
+  const r = await run(guard, ['check', '--home', codexHome(), '--cwd', dir, '--json', '--', ...flags], { timeout: LOOK_MS });
+  let said = null;
+  try { said = JSON.parse(r.out); } catch { /* it said something else */ }
+  if (!r.err && said?.guarded === true && said.home === real(codexHome()) && said.cwd === real(dir)) return null;
+  const why = Array.isArray(said?.why) && said.why.length ? said.why.join('; ') : r.err ? failed(r) : 'codex-guard gave an answer that is not understood';
+  return `its commands are not guarded: ${short(why, 400)}`;
+}
+
+// In the sandbox: its folder is one to write in, and none of these is.
+const HOLDS = 'test -w . || { echo "it could not write in its own folder"; exit; }; for f do if test -w "$f"; then echo "it could write to $f"; exit; fi; done; echo held';
+/** Codex's sandbox, seen to run a command in that folder as one that writes would, and to keep it from what must stay as it is. */
+async function unboxed(dir, flags) {
+  const guard = guardFile();
+  const kept = [home(), codexHome(), DATA_DIR, ...(guard ? [real(guard), path.join(path.dirname(path.dirname(real(guard))), 'hooks')] : []), path.join(dir, '.git')].filter((f) => fs.existsSync(f));
+  const { TMPDIR: _, ...env } = process.env;   // which would be one more folder to write in
+  const r = await ask(['sandbox', ...flags, '--', '/bin/sh', '-c', HOLDS, 'sh', ...kept.map(real)], { timeout: LOOK_MS, cwd: dir, env });
+  if (r.err) return `its sandbox can run no command here: ${failed(r)}`;
+  return r.out.trim() === 'held' ? null : `its sandbox does not hold there: ${short(r.out, 200) || 'it said nothing'}`;
+}
+
+/** The MCP servers it would have there. Each runs outside both, and does what it does with neither asked. */
+async function servers(dir, flags) {
+  const r = await ask(['mcp', 'list', '--json', ...flags], { timeout: LOOK_MS, cwd: dir });
+  let on = null;
+  try { on = JSON.parse(r.out).filter((s) => s.enabled !== false).map((s) => String(s.name)); } catch { /* not a list */ }
+  if (r.err || !on) return `its MCP servers could not be listed: ${r.err ? failed(r) : 'codex gave an answer that is not understood'}`;
+  return on.length ? `an MCP server runs outside its sandbox and its guard: ${on.join(', ')}. Take ${on.length > 1 ? 'them' : 'it'} out of its settings, or set enabled = false` : null;
+}
+
+const freed = (dir) => {
+  const free = freeing(dir);
+  return free.length ? `rules saved in ${free.map(tilde).join(', ')} let commands out of its sandbox. Take out those that allow` : null;
+};
+
+/** Null only when all of it was seen to hold, just now, for that folder and those flags. */
+async function readOnly({ dir = null, effort = null } = {}) {
+  const at = dir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'ct-codex-'));
+  try {
+    const flags = writing({ dir: at, effort });
+    const whys = (await Promise.all([unguarded(at, flags), unboxed(at, flags), servers(at, flags), own(at), freed(at)])).filter(Boolean);
+    return whys.length ? whys.join('. Also, ') : null;
+  } finally { if (!dir) fs.rmSync(at, { recursive: true, force: true }); }
 }
 
 const COMMANDS = { exit: 'quit', compact: 'compact', clear: 'clear', model: 'model' };
@@ -366,18 +456,24 @@ export const codexSession = (isSession) => ({
   interruptKeys: ['esc'],
 
   choices, ready,
-  readOnly: 'nothing yet stops a Codex started here from running what must not be run, so it may read and not write',
+  readOnly,
   /**
-   * In Codex's own read-only sandbox, never to ask to leave it: until what
-   * guards the other agents' commands here is shown to guard its too, one
-   * started here reads. Its shared server is left out (above), and so is its
-   * question about updating, which would hold up a start.
+   * In Codex's own sandbox either way, and never past it unasked: only to read,
+   * or, once `readOnly` has said null, to write in its folder. Then what it
+   * asks to do outside, a commit among it, goes to whoever is there to answer,
+   * and is refused where no one is. Its shared server is left out (above), and
+   * so is its question about updating, which would hold up a start.
+   *
+   * One that writes is the Codex, the home and the settings that were looked
+   * at, whatever the shell in its pane would have picked.
    */
-  start({ model, effort, skipPermissions, dir }) {
-    if (skipPermissions) throw new Error('Codex only reads when it is started from here: skipPermissions is not for it yet');
-    const free = freeing(dir);
-    if (free.length) throw new Error(`Codex would not only read there: rules saved in ${free.map(tilde).join(', ')} let commands out of its sandbox. Take out those that allow`);
-    return `codex --no-daemon -s read-only -a never -c check_for_update_on_startup=false${model ? ` -m ${model}` : ''}${effort ? ` -c model_reasoning_effort=${effort}` : ''}`;
+  start({ model, effort, skipPermissions, dir, writes = false, asks = false }) {
+    if (skipPermissions) throw new Error('Codex is started from here only in its sandbox: skipPermissions is not for it');
+    const free = freed(dir);
+    if (free) throw new Error(`Codex would not be held to its sandbox there: ${free}`);
+    const flags = (writes ? writing({ dir, effort }) : settings({ effort })).map(quoted).join(' ');
+    const program = writes ? `CODEX_HOME=${quoted(codexHome())} TMPDIR="$(mktemp -d /var/tmp/codex.XXXXXX)" ${quoted(programFile('codex') ?? 'codex')}` : 'codex';
+    return `${program} --no-daemon -s ${writes ? 'workspace-write' : 'read-only'} -a ${writes && asks ? 'on-request' : 'never'}${model ? ` -m ${model}` : ''} ${flags}`;
   },
   limited: (f) => !!f.limit,   // which it says apart from a call refused in passing
   resume: (id) => `codex resume ${id}`,

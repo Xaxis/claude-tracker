@@ -60,11 +60,15 @@ const t = {};
 
 test.before(async () => {
   if (skip) return;
-  for (const d of [path.join(prof, 'projects'), path.join(prof, 'sessions'), data, ch, path.join(root, 'bin'), path.join(root, 'tmux-tmp')]) fs.mkdirSync(d, { recursive: true });
+  for (const d of [path.join(prof, 'projects'), path.join(prof, 'sessions'), data, ch, path.join(root, 'bin'), path.join(root, 'path'), path.join(root, 'tmux-tmp')]) fs.mkdirSync(d, { recursive: true });
   fs.writeFileSync(path.join(prof, 'settings.json'), '{}');
-  fs.writeFileSync(path.join(home, '.claude.json'), '{}');
+  fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: 'A', emailAddress: 'a@example.com' } }));
   const claude = path.join(root, 'bin', 'claude');
   fs.symlinkSync(process.execPath, claude);
+  // The real one, whose sandbox alone is pretended to hold, and only once a test says: not every machine lets it run.
+  fs.writeFileSync(path.join(root, 'path', 'codex'), `#!/bin/sh\n[ "$1" = sandbox ] && [ -e '${path.join(root, 'holds')}' ] && echo held && exit\nexec '${codex}' "$@"\n`, { mode: 0o755 });
+  // Its temporary folder goes with the rest of this.
+  fs.writeFileSync(path.join(root, 'path', 'mktemp'), `#!/bin/sh\nPATH=/usr/bin:/bin exec mktemp -d '${root}/its.XXXXXX'\n`, { mode: 0o755 });
   model = await fakeCodexModel();
   slack = await fakeSlack();
   fs.writeFileSync(path.join(ch, 'config.toml'), `model_provider = "standin"
@@ -80,7 +84,7 @@ trust_level = "trusted"
 `);
   fs.writeFileSync(path.join(data, 'slack.json'), JSON.stringify({ botToken: 'xoxb-test', appToken: 'xapp-test', team: 'T1', url: 'https://test.slack.com/', owner: 'U1', channel: 'C1' }), { mode: 0o600 });
   env = {
-    ...env0, PATH: `${path.dirname(codex)}:${env0.PATH}`, HOME: home, SHELL: '/bin/sh', TMUX_TMPDIR: path.join(root, 'tmux-tmp'), CLAUDE_TRACKER_DIR: data, CLAUDE_TRACKER_NOTIFY: '0', NO_COLOR: '1',
+    ...env0, PATH: `${path.join(root, 'path')}:${path.dirname(codex)}:${env0.PATH}`, HOME: home, SHELL: '/bin/sh', TMUX_TMPDIR: path.join(root, 'tmux-tmp'), CLAUDE_TRACKER_DIR: data, CLAUDE_TRACKER_NOTIFY: '0', NO_COLOR: '1',
     CLAUDE_TRACKER_SLACK_API: slack.api, CLAUDE_TRACKER_PANES_MS: '250', CLAUDE_TRACKER_DIRECTOR_LAUNCH_S: '10,30', CLAUDE_TRACKER_FALLBACK_S: '0.5,1',
     CLAUDE_TRACKER_LAUNCH: `'${claude}' '${path.join(FAKES, 'claude.js')}' '${prof}' "$('${process.execPath}' -p 'crypto.randomUUID()')" "$PWD"`,
     BOX_GPU_DIR: path.join(home, 'box-gpu'), BOX_HEAVY_DIR: path.join(home, 'box-heavy'), BOX_GPU_STATE: path.join(home, 'gpu-state'),
@@ -214,7 +218,74 @@ test('started to read only, it has no question first about a folder it has not s
   assert.equal((await answered(r.id, 'hello there')).answer, 'echo: hello there');
 });
 
-test('it is never the one to take over work, as it can write nothing; out of usage itself, its work goes on with Claude', { skip, timeout: 90_000 }, async () => {
+test('not shown to be safe, it is refused what has to write, saying why, and still reads', { skip, timeout: 60_000 }, async () => {
+  for (const who of ['owner', 'director']) {
+    const no = await call(who, 'POST', '/sessions', { cwd: work('dir'), provider: 'codex', name: 'writer', writes: true });
+    assert.equal(no.status, 409);
+    assert.match(no.body.error, /^Codex can only read there: .*codex-guard is not installed/);
+    // The real sandbox, where this machine does not let it run.
+    if (spawnSync(codex, ['sandbox', '--', 'true'], { env }).status !== 0) assert.match(no.body.error, /its sandbox can run no command here: /);
+  }
+  assert.ok(!tmux('list-sessions', '-F', '#{session_name}').stdout.includes('writer'), 'nothing opened');
+  assert.equal((await call('owner', 'POST', '/sessions', { cwd: work('dir'), provider: 'codex', writes: 'yes' })).status, 400);
+  const r = await ok('owner', 'POST', '/sessions', { cwd: work('reads'), provider: 'codex', name: 'reads' });
+  assert.equal(r.writes, false);
+  await ok('owner', 'POST', `/sessions/${r.id}/stop`);
+});
+
+/** Its guard and its sandbox, as if both had been seen to hold. */
+function safe() {
+  const bin = path.join(prof, 'claude-core', 'bin');
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(bin, 'codex-guard'), `#!/bin/sh\nprintf '{"guarded":true,"why":[],"home":"%s","cwd":"%s"}' "$(realpath "$3")" "$(realpath "$5")"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(root, 'holds'), '');
+}
+const lineOf = (name) => { const pid = tmux('list-panes', '-t', `=${name}:`, '-F', '#{pane_pid}').stdout.trim(); return spawnSync('ps', ['-ax', '-o', 'ppid=,args='], { encoding: 'utf8' }).stdout.split('\n').find((l) => l.trim().startsWith(`${pid} `)) ?? ''; };
+const repo = (name) => {
+  const cwd = work(name), git = (...a) => spawnSync('git', ['-C', cwd, ...a], { encoding: 'utf8' }).stdout.trim();
+  git('init', '-q');
+  return { cwd, git, commit: "git -c user.name=a -c user.email=a@example.com commit -q --allow-empty -m made" };
+};
+
+test('shown to be safe, it is started to write in its folder; a commit is asked of the owner, and is never made for the director', { skip, timeout: 120_000 }, async () => {
+  safe();
+  const a = repo('writes');
+  const r = await ok('owner', 'POST', '/sessions', { cwd: a.cwd, provider: 'codex', name: 'writes', writes: true, prompt: 'hello writer', ref: 'w' });
+  assert.equal(r.writes, true);
+  assert.equal((await answered(r.id, 'hello writer')).answer, 'echo: hello writer', 'no question about the folder first');
+  assert.match(lineOf('writes'), / -s workspace-write -a on-request /);
+  assert.equal((await ok('owner', 'POST', '/sessions', { cwd: a.cwd, provider: 'codex', writes: true, ref: 'w' })).writes, true, 'asked again, the same is said');
+  await ok('owner', 'POST', `/sessions/${r.id}/type`, { text: `ASK ${a.commit}` });
+  const w = await until('it to ask', async () => { const s = await ok('owner', 'GET', `/sessions/${r.id}`); return s.state === 'waiting' && s.waiting?.choices?.length && s; });
+  assert.equal(w.waiting.title, 'Would you like to run the following command?');
+  assert.equal(a.git('log', '--format=%s'), '');
+  await ok('owner', 'POST', `/sessions/${r.id}/keys`, { choice: 1 });
+  await until('the commit', () => a.git('log', '--format=%s') === 'made');
+
+  const b = repo('writes2');
+  const s = await ok('director', 'POST', '/sessions', { cwd: b.cwd, provider: 'codex', name: 'writes2', writes: true, prompt: `ASK ${b.commit}` });
+  assert.equal(s.writes, true);
+  await answered(s.id, `ASK ${b.commit}`);
+  assert.match(lineOf('writes2'), / -s workspace-write -a never /);
+  assert.equal(b.git('log', '--format=%s'), '');
+  await ok('owner', 'POST', `/sessions/${r.id}/stop`);
+  await ok('director', 'POST', `/sessions/${s.id}/stop`);
+});
+
+test('shown to be safe, it takes over a Claude\'s work, able to write', { skip, timeout: 90_000 }, async () => {
+  const c = await ok('owner', 'POST', '/sessions', { cwd: work('taken'), provider: 'claude-code', name: 'taken', prompt: 'LIMIT 7200' });
+  assert.equal(c.writes, true);
+  await ok('owner', 'POST', '/fallback', { project: 'taken', mode: 'auto', provider: 'codex', model: 'gpt-6-luna' });
+  const m = await until('it moved', async () => { const x = (await ok('owner', 'GET', '/fallback')).moves.find((y) => y.from.session === c.id); return x?.status === 'moved' && x; }, 45_000);
+  assert.match(lineOf(m.to.tmux), / -s workspace-write -a on-request -m gpt-6-luna /);
+  await until('it told', async () => /Go on with this work/.test((await turnsOf(m.to.session))[0]?.prompt));
+  await ok('owner', 'POST', `/sessions/${m.to.session}/stop`);
+  fs.rmSync(path.join(root, 'holds'));
+  assert.match((await call('owner', 'POST', '/fallback', { project: 'taken', mode: 'auto', provider: 'codex', model: 'gpt-6-luna' })).body.error ?? '', /^$|its sandbox can run no command here/, 'asked anew each time');
+  fs.rmSync(path.join(prof, 'claude-core'), { recursive: true });
+});
+
+test('not shown to be safe, it is not the one to take over work; out of usage itself, its work goes on with Claude', { skip, timeout: 90_000 }, async () => {
   const no = await call('owner', 'POST', '/fallback', { mode: 'auto', provider: 'codex', model: 'gpt-6-luna' });
   assert.equal(no.status, 409);
   assert.match(no.body.error, /^Codex can't take over work: /);

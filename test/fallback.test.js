@@ -105,7 +105,7 @@ test.before(async () => {
   fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: 'A', emailAddress: 'a@example.com' } }));
   for (const n of ['claude', 'pal']) fs.symlinkSync(process.execPath, bin(n));
   fs.writeFileSync(path.join(root, 'path', 'claude'), '#!/bin/sh\n[ "$*" = --help ] || exit 9\necho "  --effort <level>  Effort (low, high)"\n', { mode: 0o755 });
-  fs.writeFileSync(path.join(root, 'path', 'codex'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(root, 'path', 'codex'), `#!/bin/sh\ncase "$*" in "login status") ;; "debug models") echo '{"models":[{"slug":"gpt-a","visibility":"list","supported_reasoning_levels":[]}]}' ;; *) echo no >&2; exit 1 ;; esac\n`, { mode: 0o755 });
   slack = await fakeSlack();
   fs.writeFileSync(path.join(data, 'slack.json'), JSON.stringify({ botToken: 'xoxb-test', appToken: 'xapp-test', team: 'T1', url: 'https://test.slack.com/', owner: 'U1', channel: 'C1' }), { mode: 0o600 });
   env = {
@@ -145,7 +145,7 @@ test('only the owner sets it, and only to one that could take the work', { skip,
   await no({ mode: 'auto', ...PAL, waitMin: -1 }, 400, /^waitMin/);
   await no({ mode: 'sometimes' }, 400, /^mode/);
   await no({ mode: null }, 400, /name the project/);
-  assert.match((await rec('refused: one that may only read', 'owner', 'POST', '/fallback', { mode: 'auto', provider: 'codex', model: 'gpt-a' }, 409)).error, /^Codex can't take over work/);
+  assert.match((await rec('refused: one that may only read', 'owner', 'POST', '/fallback', { mode: 'auto', provider: 'codex', model: 'gpt-a' }, 409)).error, /^Codex can't take over work: .*codex-guard is not installed.*its sandbox can run no command here: no/);
   const agent = cli(['auto', '--to', 'pal', '--model', 'large'], { CLAUDECODE: '1' });
   assert.equal(agent.status, 1);
   assert.match(agent.stderr, /only the owner says/);
