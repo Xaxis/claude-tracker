@@ -87,3 +87,27 @@ test('/proc says what ps says of a process in a tmux pane: its terminal, its gro
   assert.equal(ttyName((136 << 8) | 5), 'pts/5');
   assert.equal(ttyName((136 << 8) | (300 & 0xff) | ((300 & ~0xff) << 12)), 'pts/300', 'past 255, as the kernel numbers it');
 });
+
+test('a folder\'s name is never run by tmux, which expands formats in where a session starts', { skip: !hasTmux && 'needs tmux' }, async () => {
+  const { startPanes } = await import('../src/panes.js');
+  const ran = path.join(TMP, 'ran');
+  process.env.CLAUDE_TRACKER_LAUNCH = 'true';
+  process.env.CT_RAN = ran;
+  tmux('new-session', '-d', '-s', 'keep', 'sleep 600');
+  tmux('set-environment', '-g', 'CT_RAN', ran);
+  const panes = startPanes();
+  try {
+    for (const name of ['a #(touch $CT_RAN) b', '#{pid}', 'c#', '##(touch $CT_RAN)', '#[fg=red]#(touch $CT_RAN)', '#S ##[x', 'semi;']) {
+      const dir = path.join(TMP, 'dirs', name);
+      fs.mkdirSync(dir, { recursive: true });
+      const r = await panes.act({ op: 'launch', dir, socket: sock });
+      const pid = tmux('display-message', '-p', '-t', r.pane, '#{pane_pid}').stdout.trim();
+      // Its working folder, from the system: tmux escapes a $ in what it prints.
+      const cwd = fs.existsSync(`/proc/${pid}/cwd`) ? fs.readlinkSync(`/proc/${pid}/cwd`)
+        : spawnSync('lsof', ['-a', '-d', 'cwd', '-Fn', '-p', pid], { encoding: 'utf8' }).stdout.split('\n').find((l) => l[0] === 'n')?.slice(1);
+      assert.equal(cwd, fs.realpathSync(dir), 'it starts in the folder itself');
+    }
+    tmux('run-shell', 'true');   // whatever tmux was given to run before this has started
+    assert.equal(fs.existsSync(ran), false, 'nothing in a name ran');
+  } finally { panes.stop(); }
+});
