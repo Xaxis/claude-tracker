@@ -60,7 +60,7 @@ function machine(name, port) {
   // What a start runs on this machine: the fake, in this machine's own profile, a new session id each time.
   const launch = `'${path.join(root, 'bin', 'claude')}' '${FAKE}' "\${CLAUDE_CONFIG_DIR:-${prof}}" "$('${process.execPath}' -p 'crypto.randomUUID()')" "$PWD"`;
   const env = {
-    ...env0, PATH: `${path.join(root, 'path')}:${env0.PATH}`, HOME: home, CLAUDE_TRACKER_DIR: data, CLAUDE_TRACKER_NOTIFY: '0', NO_COLOR: '1', CLAUDE_TRACKER_SSH: fakeSsh,
+    ...env0, PATH: `${path.join(root, 'path')}:${env0.PATH}`, HOME: home, CLAUDE_TRACKER_DIR: data, CLAUDE_TRACKER_NOTIFY: '0', SYNC_OWNER_ASKED: '1', NO_COLOR: '1', CLAUDE_TRACKER_SSH: fakeSsh,
     CLAUDE_TRACKER_SLACK_API: slack.api, CLAUDE_TRACKER_PANES_MS: '250', CLAUDE_TRACKER_LAUNCH: launch, CLAUDE_TRACKER_DIRECTOR_LAUNCH_S: '8,20',
     BOX_GPU_DIR: path.join(home, 'box-gpu'), BOX_HEAVY_DIR: path.join(home, 'box-heavy'), BOX_GPU_STATE: path.join(home, 'gpu-state'),
   };
@@ -132,6 +132,8 @@ test('the owner lists a synced machine\'s sessions beside these, each saying whe
   for (const m of [hub, peer]) await until(`${m.name} to serve`, async () => (await fetch(`http://127.0.0.1:${m.port}/api/health`)).ok);
   const add = peer.cli('sync', 'add', 'hub.example', '--command', hub.relay, '--port', String(peer.port));
   assert.equal(add.status, 0, add.stdout + add.stderr);
+  // Each may drive the other, as their owner has it.
+  for (const [m, o] of [[hub, peer], [peer, hub]]) await until(`${m.name} to let ${o.name} drive it`, () => m.cli('sync', 'drive', o.name, 'on').status === 0);
 
   const all = await until('beta listed on the hub, with its thread there', async () => {
     const r = await hub.ok('GET', '/sessions');
@@ -211,7 +213,7 @@ test('one outside tmux is listed for the owner to follow but never driven; the d
   // A terminal of its own, as a Mac's Terminal gives it, and no tmux anywhere.
   const run = spawn('script', ['-qfec', `'${process.execPath}' '${FAKE}' '${peer.prof}' ${OUT} '${cwd}'`, '/dev/null'], { env: { ...env0, HOME: peer.home }, stdio: ['pipe', 'ignore', 'ignore'], detached: true });
   try {
-    const o = await until('it listed on the hub', async () => (await hub.ok('GET', '/sessions')).sessions.find((s) => s.id === OUT));
+    const o = await until('it listed on the hub, with whose it is', async () => (await hub.ok('GET', '/sessions')).sessions.find((s) => s.id === OUT && s.account));
     assert.deepEqual([o.tmux, o.cwd, o.controllable, o.owner, o.machine.name, o.socket, o.pane], [null, cwd, false, 'owner', 'peer', null, null]);
     assert.equal((await hub.ok('GET', '/machines')).machines.find((m) => m.name === 'peer').sessions, 2);
     assert.deepEqual(await hub.ok('GET', `/sessions/${OUT}`), o, 'one, as the list has it');

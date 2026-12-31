@@ -313,7 +313,8 @@ CREATE TABLE IF NOT EXISTS sync_machines (
   epoch      TEXT,
   last_seen  INTEGER,
   state      TEXT,
-  state_at   INTEGER
+  state_at   INTEGER,
+  drives     INTEGER NOT NULL DEFAULT 0    -- whether the owner lets it drive this machine (drive.js)
 );
 
 -- Other coding agents - Codex, Gemini CLI and the like (see agents.js and providers/).
@@ -610,6 +611,8 @@ function ensureSchema(d) {
       d.exec(`ALTER TABLE board_entries ADD COLUMN via TEXT;
         UPDATE board_entries SET via = substr(id, 1, instr(id, ':') - 1) WHERE substr(id, 1, instr(id, ':') - 1) IS NOT (SELECT value FROM meta WHERE key = 'machine_id')`);
     }
+    // Those synced with before this could be said go on as they did; one met from now on starts without it.
+    if (!d.prepare("SELECT 1 FROM pragma_table_info('sync_machines') WHERE name = 'drives'").get()) d.exec('ALTER TABLE sync_machines ADD COLUMN drives INTEGER NOT NULL DEFAULT 0; UPDATE sync_machines SET drives = 1');
     // An index from before syncing existed has sessions and accounts no change
     // was ever logged for; log them all once, so a peer's first sync gets them.
     if (!logged) {
@@ -646,6 +649,7 @@ function ensureSchema(d) {
       if (shared.length) {
         const cols = shared.map(q).join(', ');
         d.exec(`INSERT OR IGNORE INTO ${q(t)} (${cols}) SELECT ${cols} FROM ${q(t + '__old')}`);
+        if (t === 'sync_machines' && !shared.includes('drives')) d.exec('UPDATE sync_machines SET drives = 1');
       }
       d.exec(`DROP TABLE ${q(t + '__old')}`);
     }

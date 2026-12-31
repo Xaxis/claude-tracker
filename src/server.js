@@ -23,7 +23,8 @@ import { startBridge, bridgeStatus, readConfig as slackConfig } from './bridge.j
 import { startDirector, directorKey, ownerKey } from './director.js';
 import { startFallback } from './fallback.js';
 import { boardInTurn } from './board.js';
-import { machine, remoteMachines } from './replica.js';
+import { machine, mayDrive, remoteMachines } from './replica.js';
+import { checkDrives, peerOp } from './drive.js';
 import { useLinks, onPanel, panelOf, ask, onBoxControl } from './fleet.js';
 import { checkLending, setLending } from './lending.js';
 import { setPlanPrice } from './plans.js';
@@ -596,6 +597,8 @@ function startDriving({ sync, log }) {
   let panes = null;
   let acting = 0;                // what is being typed into sessions just now
   const watchers = new Set();    // links whose machine's bridge follows the sessions here
+  const refusedTo = new Set();   // links whose machine asked to follow them, and may not
+  const started = new Map();     // panes a synced machine had started here -> { socket, provider }
   const hubs = new Set();        // links to machines with Slack set up themselves
   const asked = new Map();       // request id -> { resolve, reject, timer }
   let nextId = 1;
@@ -713,6 +716,39 @@ function startDriving({ sync, log }) {
     link.done.then(() => bridge.machineDown(peer.id));
   }
 
+  /** Whether a machine's Slack may follow and drive the sessions here: `slack off` here says none does. */
+  const follows = (link) => mayDrive(link.peer.id) && !slackConfig()?.disabled;
+
+  function watch(link) {
+    if (!follows(link)) {
+      watchers.delete(link);
+      refusedTo.add(link);
+      link.send({ t: 'ctl', k: 'refused' });
+      return;
+    }
+    refusedTo.delete(link);
+    watchers.add(link);
+    want();
+    // Before its first look, the list comes with that look.
+    if (panes.sessions()) link.send({ t: 'ctl', k: 'sessions', list: panes.sessions() });
+  }
+
+  /** What a synced machine asks to have done here, for its owner's console or from its Slack. */
+  async function askedBy(peer, op) {
+    if (op?.op === 'console') {
+      // Its sessions claiming a task made here drives nothing.
+      if (!(op.ask === 'board' && op.who?.kind === 'session')) checkDrives(peer.id);
+      return director.console(op, peer);
+    }
+    checkDrives(peer.id);
+    if (slackConfig()?.disabled) throw new Error(`Slack is off on ${machine().name}: \`claude-tracker slack on\` there allows it`);
+    const asking = peerOp(op, started);
+    if (!panes) throw new Error('not following the sessions here');
+    const r = await panes.act(asking);
+    if (asking.op === 'launch') started.set(r.pane, { socket: r.socket, provider: r.provider });
+    return r;
+  }
+
   async function control(link, msg) {
     link.heardCtl = true;
     const peer = link.peer;
@@ -720,15 +756,10 @@ function startDriving({ sync, log }) {
       case 'watch':
         // Both have Slack: each carries its own sessions, and passes on what is the other's.
         if (bridge.active) { link.send({ t: 'ctl', k: 'hub' }); hubs.add(link); link.done.then(() => hubs.delete(link)); return; }
-        // `claude-tracker slack off` here says no machine drives the sessions here.
-        if (slackConfig()?.disabled) { link.send({ t: 'ctl', k: 'refused' }); return; }
-        watchers.add(link);
-        link.done.then(() => { watchers.delete(link); want(); });
-        want();
-        // Before its first look, the list comes with that look.
-        if (panes.sessions()) link.send({ t: 'ctl', k: 'sessions', list: panes.sessions() });
+        link.done.then(() => { watchers.delete(link); refusedTo.delete(link); want(); });
+        watch(link);
         return;
-      case 'unwatch': watchers.delete(link); want(); return;
+      case 'unwatch': watchers.delete(link); refusedTo.delete(link); want(); return;
       case 'hub': hubs.add(link); link.done.then(() => hubs.delete(link)); return;
       case 'refused': bridge.machine(peer.id, peer.name, remoteAct(link)); bridge.machineDown(peer.id, { refused: true }); return;
       case 'sessions':
@@ -736,17 +767,10 @@ function startDriving({ sync, log }) {
         bridge.sessions(peer.id, Array.isArray(msg.list) ? msg.list : []);
         return;
       case 'items': if (typeof msg.id === 'string' && Array.isArray(msg.items)) bridge.items(peer.id, msg.id, msg.items); return;
-      case 'event': bridge.foreign(msg.type, msg.payload); return;
+      case 'event': if (mayDrive(peer.id)) bridge.foreign(msg.type, msg.payload); return;
       case 'do': {
         let reply;
-        try {
-          // For the owner at their console on the other machine: answered by the director here, as for the owner's key.
-          if (msg.op?.op === 'console') reply = { ok: true, r: await director.console(msg.op, peer) };
-          else {
-            if (!panes) throw new Error('not following the sessions here');
-            reply = { ok: true, r: await panes.act(msg.op ?? {}) };
-          }
-        } catch (err) { reply = { ok: false, error: err.message, ...(Number.isInteger(err.status) ? { status: err.status } : {}) }; }
+        try { reply = { ok: true, r: await askedBy(peer, msg.op) }; } catch (err) { reply = { ok: false, error: err.message, ...(Number.isInteger(err.status) ? { status: err.status } : {}) }; }
         link.send({ t: 'ctl', k: 'done', id: msg.id, ...reply });
         return;
       }
@@ -766,6 +790,9 @@ function startDriving({ sync, log }) {
   // Slack set up, or taken down, from another process: follow along.
   let was = false;
   const timer = setInterval(() => {
+    // What the owner lets a machine do can change under it.
+    for (const l of [...watchers]) if (!follows(l)) watch(l);
+    for (const l of [...refusedTo]) if (follows(l)) watch(l);
     want();
     if (bridge.active === was) return;
     was = bridge.active;

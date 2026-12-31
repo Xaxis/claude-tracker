@@ -691,8 +691,10 @@ function syncNote(sync) {
   const parts = sync.machines.map((m) => (m.online
     ? `${m.name} (live)`
     : `${m.name} (last heard ${m.lastSeen ? duration(Date.now() - m.lastSeen) + ' ago' : 'never'})`));
+  const drivers = sync.machines.filter((m) => m.drives).map((m) => m.name);
   const failing = sync.peers.filter((p) => p.status === 'error' && p.error).map((p) => `${p.target}: ${p.error}`);
   return `${sync.name} synced over ssh with ${parts.join(', ') || 'no machine yet'}.` +
+    (sync.machines.length ? ` ${drivers.length ? `${drivers.join(', ')} may drive this machine` : 'None may drive this machine'} (claude-tracker sync drive).` : '') +
     (failing.length && !sync.machines.some((m) => m.online) ? ` ${failing.join('; ')}` : '');
 }
 

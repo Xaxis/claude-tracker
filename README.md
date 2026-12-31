@@ -97,7 +97,8 @@ Run it from any directory once linked:
 | `claude-tracker update [on\|off]` | whether this machine updates itself, and how the last update went |
 | `claude-tracker service install` | keep it running in the background from login (macOS, Linux) |
 | `claude-tracker sync add me@devbox` | sync with the tracker on another machine, over ssh |
-| `claude-tracker sync` | which machines it syncs with, and how that is going |
+| `claude-tracker sync` | which machines it syncs with, how that is going, and which may drive this one |
+| `claude-tracker sync drive laptop on` | let that machine start and answer sessions here, set priorities and clean up |
 | `claude-tracker failover` | where sessions go when their account runs low |
 | `claude-tracker failover on` | switch accounts automatically when one runs low |
 | `claude-tracker fallback` | whether work goes on with another provider when every account is out (off until set) |
@@ -356,8 +357,21 @@ How it works:
   tracker is from before this, is left out of the list and named in a refusal
   until it is back or updated - `git pull` in its claude-tracker, then
   `claude-tracker service install` there. `slack off` on it stops only Slack.
+- **Records are shared; driving is allowed machine by machine.** A machine newly
+  synced with gets and sends records, and nothing else. Until you say
+  `claude-tracker sync drive laptop on` *on the machine to be driven*, laptop can't
+  start, list, read or type into sessions there, from a dashboard or from Slack,
+  nor set its priorities, queue or lending, nor run its cleanups; only a session's
+  claim on a task made there is answered. Once allowed it can do all of that, with
+  permission prompts skipped if you ask for it from your dashboard: treat it as
+  a login on that machine. What the environment of a session started from there is,
+  and which tmux server it goes on, is never the other machine's to say. `sync drive
+  laptop off` stops it at once. Machines that synced before this setting existed
+  keep driving each other until you turn that off. A machine added again, or reached
+  under a new address, starts without it.
 
-`claude-tracker sync` shows each peer's state and the last error, if any;
+`claude-tracker sync` shows each peer's state, whether it may drive this machine,
+and the last error, if any;
 `sync remove me@devbox` stops connecting (the history already copied stays);
 `sync name laptop` changes what other machines call this one, which is its
 hostname until you do. If ssh needs something unusual to find the command on
@@ -629,7 +643,8 @@ How it works, and what keeps it safe:
 too. When something is wrong, they say what fixes it. `slack pair` moves it to
 another channel. `slack off` and `slack on` turn it off and back on, and `slack remove`
 forgets the tokens. On a machine without Slack set up, `slack off` stops a synced
-machine's Slack from driving its sessions.
+machine's Slack from following or driving its sessions, whatever `sync drive` says;
+your dashboards there still can (`sync drive <machine> off` stops both).
 
 ### Driving sessions from a local service
 
@@ -1477,9 +1492,9 @@ From the jobs holding or waiting for the GPU and CPU pool, it reads
 Notifications go through macOS's own notification centre, and into Slack when it
 is set up. With Slack set up, what your sessions say is posted to the channel you
 paired it with, and nowhere else. Its tokens are kept in
-`~/.claude/tracker/slack.json`, readable only by you. A synced machine with Slack
-set up can type into the sessions on this one. `claude-tracker slack off` here
-stops that. A program here holding the director key
+`~/.claude/tracker/slack.json`, readable only by you. A synced machine
+can read and drive the sessions on this one, from its Slack or your dashboard
+there, only where `claude-tracker sync` says it may drive this machine. A program here holding the director key
 (`~/.claude/tracker/director.key`, readable only by you) can start sessions,
 and drive the ones it started or you handed it; all of that shows in Slack. One
 holding your own key (`~/.claude/tracker/owner.key`, also readable only by you)

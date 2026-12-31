@@ -931,7 +931,7 @@ export function startBridge({ info = () => null, usage = () => '', here = 'this 
     });
     const quiet = [...machines.values()].filter((m) => m.id && !m.online).map((m) => `_${escape(m.name)}: ${
       m.old ? 'its tracker is too old to be driven from here - update it there: `git pull` in its claude-tracker, then `claude-tracker service install`'
-        : m.refused ? 'driving its sessions from Slack is off there (`claude-tracker slack on` there allows it)' : 'not connected'}_`);
+        : m.refused ? 'driving its sessions from here is off there (`claude-tracker sync drive ${here} on`, and `claude-tracker slack on`, there allow it)' : 'not connected'}_`);
     return [...lines, ...quiet].join('\n');
   }
 

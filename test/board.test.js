@@ -41,7 +41,7 @@ const started = [];
 function box(name, port) {
   const home = path.join(root, name), data = path.join(home, 'data'), prof = path.join(home, '.claude');
   for (const d of ['projects', 'sessions']) fs.mkdirSync(path.join(prof, d), { recursive: true });
-  const env = { ...env0, HOME: home, CLAUDE_TRACKER_DIR: data, CLAUDE_TRACKER_NOTIFY: '0', CLAUDE_TRACKER_SSH: fakeSsh,
+  const env = { ...env0, HOME: home, CLAUDE_TRACKER_DIR: data, CLAUDE_TRACKER_NOTIFY: '0', SYNC_OWNER_ASKED: '1', CLAUDE_TRACKER_SSH: fakeSsh,
     BOX_GPU_DIR: path.join(home, 'gpu'), BOX_HEAVY_DIR: path.join(home, 'heavy'), BOX_GPU_STATE: path.join(home, 'gs'), BOX_PRIORITY_FILE: path.join(home, 'p.json') };
   const folder = (project) => { const d = path.join(home, 'work', project); if (!fs.existsSync(d)) { fs.mkdirSync(d, { recursive: true }); execFileSync('git', ['init', '-q', d]); execFileSync('git', ['-C', d, '-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'one']); } return d; };
   const host = (id, who, cmd, project, stdio) => spawn(process.execPath, [HOST, path.join(prof, 'sessions'), id, who, ...cmd], { cwd: folder(project), env, stdio });
@@ -99,6 +99,8 @@ test('it is off until the owner turns it on, and no session can', { timeout: 120
   assert.equal((await a.api('GET', '', null, 'board')).status, 401, 'its key opens only what a session does');
   assert.equal((await a.api('POST', '/tasks', {}, 'owner', { origin: `http://127.0.0.1:${a.port}` })).status, 403, 'never a web page');
   assert.equal(b.cli('sync', 'add', 'one.example', '--command', `CLAUDE_TRACKER_DIR='${a.data}' '${process.execPath}' '${CLI}' sync serve`, '--port', String(b.port)).status, 0);
+  // Each may drive the other, as their owner has it.
+  for (const [m, o] of [[a, b], [b, a]]) await until(`${m.name} to let ${o.name} drive it`, () => m.cli('sync', 'drive', o.name, 'on').status === 0);
   const other = await a.session('eve-1', 'eve', 'other');
   await other.no('tasks', {}, /the board is off for other/);
   await other.end();

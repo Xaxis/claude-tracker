@@ -67,7 +67,7 @@ if (process.argv[2] === 'set') {
 `, { mode: 0o755 });
   fs.writeFileSync(heavy, `#!/bin/sh\necho "$@ by=$BOX_PRIORITY_BY" >> '${path.join(home, 'heavy.log')}'\n`
     + `[ "$1" = --priority ] && printf '{"version":1,"projects":{"%s":"%s"},"updated":1,"by":"x"}' "$2" "$3" > "$BOX_PRIORITY_FILE"\nexit 0\n`, { mode: 0o755 });
-  const env = { ...process.env, HOME: home, CLAUDE_TRACKER_DIR: data, CLAUDE_TRACKER_NOTIFY: '0', CLAUDE_TRACKER_SSH: process.env.CT_TEST_SSH || fakeSsh, NO_COLOR: '1',
+  const env = { ...process.env, HOME: home, CLAUDE_TRACKER_DIR: data, CLAUDE_TRACKER_NOTIFY: '0', SYNC_OWNER_ASKED: '1', CLAUDE_TRACKER_SSH: process.env.CT_TEST_SSH || fakeSsh, NO_COLOR: '1',
     // Each its own GPU lease, CPU pool and priorities, none of them the machine's real ones.
     BOX_GPU_DIR: path.join(home, 'box-gpu'), BOX_HEAVY_DIR: path.join(home, 'box-heavy'), BOX_GPU_STATE: path.join(home, 'gpu-state'),
     BOX_HEAVY_BIN: heavy, BOX_SPILL_BIN: spill, BOX_PRIORITY_FILE: path.join(home, 'priority.json'), BOX_HEAVY_SLICE: '' };
@@ -155,6 +155,9 @@ test('two trackers sync both ways over one connection, live, without echoes pili
   assert.equal(add.status, 0, add.stdout + add.stderr);
   assert.match(add.stdout, new RegExp(`${quoted(HOST)} is devbox; this machine is laptop`));
   assert.match(add.stdout, /✓ syncing/);
+  assert.match(add.stdout, /sync drive devbox on/);
+  // Each may drive the other, as their owner has it.
+  for (const [m, o] of [[laptop, devbox], [devbox, laptop]]) await until(`${m.name} to let ${o.name} drive it`, () => m.cli('sync', 'drive', o.name, 'on').status === 0);
 
   // Each side has the other's calls and account, and settles them on the right account.
   for (const [here, there] of [[laptop, devbox], [devbox, laptop]]) {

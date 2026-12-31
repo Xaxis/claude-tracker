@@ -726,7 +726,7 @@ function recentAll(switches, remote) {
 function syncSummary(now) {
   const peers = listPeers().map((p) => ({ target: p.target, status: p.status, error: p.error, at: p.status_at }));
   const remote = remoteMachines(now);
-  const machines = remote.map(({ id, name, online, lastSeen, build: b }) => ({ id, name, online, lastSeen, version: versionOf(b) }));
+  const machines = remote.map(({ id, name, online, lastSeen, drives, build: b }) => ({ id, name, online, lastSeen, drives, version: versionOf(b) }));
   const notes = versionNotes(remote);
   const signedIn = [];
   const main = profileStates().find((p) => p.isDefault);

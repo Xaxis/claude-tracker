@@ -52,7 +52,7 @@ function machine(name, port) {
   fs.writeFileSync(path.join(prof, 'settings.json'), '{}');
   fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: `${name}-acct`, emailAddress: `${name}@example.com` } }));
   const env = {
-    ...env0, HOME: home, CLAUDE_TRACKER_DIR: data, CLAUDE_TRACKER_NOTIFY: '0', NO_COLOR: '1', CLAUDE_TRACKER_SSH: fakeSsh,
+    ...env0, HOME: home, CLAUDE_TRACKER_DIR: data, CLAUDE_TRACKER_NOTIFY: '0', SYNC_OWNER_ASKED: '1', NO_COLOR: '1', CLAUDE_TRACKER_SSH: fakeSsh,
     CLAUDE_TRACKER_SLACK_API: slack.api, CLAUDE_TRACKER_TEST_SLACK_FILES: new URL(slack.api).origin, CLAUDE_TRACKER_PANES_MS: '250',
     BOX_GPU_DIR: path.join(home, 'box-gpu'), BOX_HEAVY_DIR: path.join(home, 'box-heavy'), BOX_GPU_STATE: path.join(home, 'gpu-state'),
   };
@@ -438,6 +438,8 @@ test('pairing, and a synced machine\'s session driven through the one that has S
 
   const add = peer.cli('sync', 'add', 'hub.example', '--command', hub.relay, '--port', String(peer.port));
   assert.equal(add.status, 0, add.stdout + add.stderr);
+  // Each may drive the other, as their owner has it.
+  for (const [m, o] of [[hub, peer], [peer, hub]]) await until(`${m.name} to let ${o.name} drive it`, () => m.cli('sync', 'drive', o.name, 'on').status === 0);
   const root = await until('the peer\'s session thread on the hub', () => slack.posts('C9').find((p) => !p.thread_ts && /^beta: idle/.test(p.text)), 40_000);
   assert.match(blocksText(root), /on peer/);
   slack.message({ channel: 'C9', user: 'U7', text: 'over the sync link', thread_ts: root.ts });

@@ -603,12 +603,12 @@ const ONLINE_MS = 45_000;
 
 /** Every other machine this index has synced with, and what is running there now. */
 export function remoteMachines(now = Date.now()) {
-  return stmt('SELECT machine_id, name, last_seen, state, state_at FROM sync_machines ORDER BY name').all().map((r) => {
+  return stmt('SELECT machine_id, name, last_seen, state, state_at, drives FROM sync_machines ORDER BY name').all().map((r) => {
     let state = null;
     try { state = r.state ? JSON.parse(r.state) : null; } catch { /* unreadable: nothing running */ }
     const current = !!r.state_at && now - r.state_at < ONLINE_MS;
     return {
-      id: r.machine_id, name: r.name ?? r.machine_id, lastSeen: r.last_seen,
+      id: r.machine_id, name: r.name ?? r.machine_id, lastSeen: r.last_seen, drives: !!r.drives,
       online: !!r.last_seen && now - r.last_seen < ONLINE_MS,
       running: current ? state?.running ?? [] : [],
       otherAgents: current ? state?.otherAgents ?? [] : [],
@@ -621,6 +621,10 @@ export function remoteMachines(now = Date.now()) {
     };
   });
 }
+
+/** Whether the owner lets it drive this machine (drive.js). */
+export const mayDrive = (id) => !!stmt('SELECT drives FROM sync_machines WHERE machine_id = ?').get(id)?.drives;
+export const setDrives = (id, on) => { stmt('UPDATE sync_machines SET drives = ? WHERE machine_id = ?').run(on ? 1 : 0, id); };
 
 /** What a synced machine is called. */
 export const machineCalled = (id) => stmt('SELECT name FROM sync_machines WHERE machine_id = ?').get(id)?.name ?? id;

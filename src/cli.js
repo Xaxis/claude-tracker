@@ -19,6 +19,7 @@ import { tokenIn } from './screen.js';
 import { ingestAgents, isAgentPath, repriceAgents, agentsChanged, agentOverview, agentLive, agentModels, agentSessions, setAgentLabel } from './agents.js';
 import { isTracker } from './names.js';
 import { printed } from './text.js';
+import { inClaude } from './board-client.js';
 
 const C = {
   reset: '\x1b[0m', dim: '\x1b[2m', bold: '\x1b[1m',
@@ -622,7 +623,7 @@ async function cmdSlack(action, flags) {
     if (!cfg?.botToken) {
       console.log(action === 'off'
         ? `${c.green}✓${c.reset} No machine's Slack can drive the sessions here now. ${c.dim}claude-tracker slack on allows it again.${c.reset}`
-        : `${c.green}✓${c.reset} A synced machine with Slack set up can drive the sessions here.`);
+        : `${c.green}✓${c.reset} A synced machine with Slack set up can drive the sessions here, where claude-tracker sync says it may drive this machine.`);
       return;
     }
     console.log(action === 'off'
@@ -1019,10 +1020,23 @@ async function cmdSync(action, args, flags) {
     R.addPeer(target, r.command);
     console.log(`${c.green}✓${c.reset} ${target} is ${c.bold}${r.peer.name}${c.reset}; this machine is ${c.bold}${me.name}${c.reset}`);
     await handOver(port, target);
+    if (!R.mayDrive(r.peer.id)) console.log(`${c.dim}  Records sync. To start and answer sessions here from there: claude-tracker sync drive ${r.peer.name} on (and the same there for this one)${c.reset}`);
     return;
   }
   if (action === 'remove') {
     console.log(R.removePeer(args[0]) ? `${c.green}✓${c.reset} no longer connecting to ${args[0]}` : `not connecting to ${args[0]}`);
+    return;
+  }
+  if (action === 'drive') {
+    const [who, set] = args, all = R.remoteMachines();
+    const found = all.filter((m) => m.id === who || m.name === who);
+    const bad = !who || !['on', 'off'].includes(set) ? 'usage: claude-tracker sync drive <machine> on|off'
+      : found.length !== 1 ? `${found.length ? `more than one machine is called ${who} - give its id` : `no synced machine is called ${who}`}: ${all.map((m) => `${m.name} (${m.id})`).join(', ') || 'none yet'}`
+        : set === 'on' && inClaude() && process.env.SYNC_OWNER_ASKED !== '1' ? 'only the owner lets another machine drive this one. If they asked for this in this conversation: SYNC_OWNER_ASKED=1' : null;
+    if (bad) { console.error(bad); process.exitCode = 1; return; }
+    R.setDrives(found[0].id, set === 'on');
+    console.log(set === 'on' ? `${c.green}✓${c.reset} ${found[0].name} may start, read and type into sessions here, set priorities and lending, and run cleanups`
+      : `${c.green}✓${c.reset} ${found[0].name} can no longer drive this machine; its records still sync`);
     return;
   }
   if (action === 'name') {
@@ -1053,7 +1067,7 @@ async function cmdSync(action, args, flags) {
       const mark = m.online ? `${c.green}●${c.reset}` : `${c.gray}○${c.reset}`;
       const seen = m.online ? 'online' : `last heard ${ago(m.lastSeen)}`;
       const running = m.running.length ? ` · ${m.running.length} session${m.running.length === 1 ? '' : 's'} running` : '';
-      console.log(`  ${mark} ${pad(m.name, 28)} ${seen}${running}`);
+      console.log(`  ${mark} ${pad(m.name, 28)} ${seen}${running} ${c.dim}· ${m.drives ? 'may drive this machine' : 'cannot drive this machine'}${c.reset}`);
     }
     for (const note of versionNotes(machines)) console.log(`\n  ${c.yellow}!${c.reset} ${note}`);
   }
@@ -1264,6 +1278,7 @@ ${c.bold}claude-tracker${c.reset} — local usage and rate-limit tracking for Cl
   ${c.bold}hosts${c.reset} [add|remove <name>]   names the web server answers to, for a proxy of yours in front of it
   ${c.bold}update${c.reset} [on|off]              keep this machine's claude-tracker and claude-core up to date
   ${c.bold}sync${c.reset} add <ssh-host>           sync with the tracker on another machine, over ssh
+  ${c.bold}sync${c.reset} drive <machine> on|off   whether that machine may start and answer sessions here, set priorities and clean up
   ${c.bold}sync${c.reset} [status]|remove <host>|name <name>
   ${c.bold}failover${c.reset} [status]|on|off      switch a profile off an account that runs low
         ${c.dim}on [--at 90] [--wait 15]${c.reset}  at what fill, and not if it frees up that soon
