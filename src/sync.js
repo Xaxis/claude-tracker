@@ -12,6 +12,7 @@ import {
 import { APPS } from './names.js';
 import { line } from './text.js';
 import { reachedBy } from './drive.js';
+import { checkServer } from './proof.js';
 
 /**
  * Syncing with trackers on other machines.
@@ -348,7 +349,7 @@ export function advertise(port) {
   ensureDataDir();
   const token = crypto.randomBytes(24).toString('hex');
   const tmp = `${SERVER_FILE}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ pid: process.pid, port, token }), { mode: 0o600 });
+  fs.writeFileSync(tmp, JSON.stringify({ pid: process.pid, port, token, proof: 1 }), { mode: 0o600 });
   fs.renameSync(tmp, SERVER_FILE);
   return {
     token,
@@ -479,6 +480,7 @@ export async function syncServe() {
   const say = (message) => { process.stdout.write(`${JSON.stringify({ t: 'error', message })}\n`); process.exitCode = 1; };
   const s = advertised();
   if (!s) return say(`claude-tracker is not running on ${host} - start it there with: claude-tracker service install`);
+  try { await checkServer(s); } catch (err) { return say(`could not reach the tracker on ${host}: ${err.message}`); }
   await new Promise((resolve) => {
     const req = http.request({
       host: '127.0.0.1', port: s.port, path: '/sync',

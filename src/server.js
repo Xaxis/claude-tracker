@@ -25,6 +25,7 @@ import { startFallback } from './fallback.js';
 import { boardInTurn } from './board.js';
 import { machine, mayDrive, remoteMachines } from './replica.js';
 import { checkDrives, peerOp } from './drive.js';
+import { prove } from './proof.js';
 import { useLinks, onPanel, panelOf, ask, onBoxControl } from './fleet.js';
 import { checkLending, setLending } from './lending.js';
 import { setPlanPrice } from './plans.js';
@@ -292,6 +293,7 @@ export async function serve({ port = 4785, open = false, refresh, fastRefresh, a
   // Bring the database current before accepting requests.
   await serial(() => refresh({ quiet: true, reattribute: 'all' }));
 
+  let advert = null;
   const server = http.createServer((req, res) => {
     // Before anything is read: see hosts.js.
     if (!hostAllowed(req.headers.host)) return sendJson(res, { error: 'this tracker does not answer to that name: claude-tracker hosts add <name>, for a proxy of yours' }, 403);
@@ -302,6 +304,12 @@ export async function serve({ port = 4785, open = false, refresh, fastRefresh, a
     // A failing query must surface as a 500, never take the server down with it.
     try {
       if (url.pathname === '/events') return handleEvents(req, res);
+      // Asked before a key is sent here: only this tracker knows what it wrote in server.json.
+      if (url.pathname === '/api/proof') {
+        const nonce = url.searchParams.get('nonce') ?? '';
+        if (!advert || !/^[0-9a-f]{64}$/.test(nonce)) return sendJson(res, { error: 'a nonce of 64 hex digits' }, 400);
+        return sendJson(res, { proof: prove(advert.token, port, nonce) });
+      }
       // The director's hands: its own checks - a key, and never from a web page.
       if (url.pathname === '/api/director' || url.pathname.startsWith('/api/director/')) {
         if (!drive) return sendJson(res, { error: 'not running here' }, 404);
@@ -415,7 +423,6 @@ export async function serve({ port = 4785, open = false, refresh, fastRefresh, a
 
   // Syncing with other machines belongs to whichever process serves the port -
   // the one `sync serve` finds. Rows that arrive are settled a second at a time.
-  let advert = null;
   let control = null, drive = null;
   if (web) {
     advert = advertise(port);

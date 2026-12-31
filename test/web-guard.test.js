@@ -91,6 +91,41 @@ test('a write needs what the page was given, or the owner\'s key: another progra
   assert.equal((await write('/api/priority', { project: 'app', tier: 'high' }, { 'x-tracker-token': token })).status, 403);
 });
 
+test('no key goes to whoever took the port while the tracker was down', async () => {
+  const from = JSON.parse(fs.readFileSync(path.join(data, 'server.json'), 'utf8'));
+  const nonce = 'a'.repeat(64), secret = (f) => fs.readFileSync(path.join(data, f), 'utf8').trim();
+  assert.match((await ask(`/api/proof?nonce=${nonce}`)).text, /"proof":"[0-9a-f]{64}"/);
+  assert.equal((await ask('/api/proof?nonce=x')).status, 400);
+  const cli = (...a) => new Promise((r) => {
+    const child = spawn(process.execPath, [CLI, ...a], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    for (const s of [child.stdout, child.stderr]) s.on('data', (b) => { out += b; });
+    child.on('close', () => r(out));
+  });
+  assert.match(await cli('fallback'), /off/, 'the real one is asked as ever');
+  await stop();
+  // Stopped short of tidying up, as when killed; another then listens in its place, and says what it likes.
+  const got = [];
+  const impostor = http.createServer((req, res) => { got.push(req.url + JSON.stringify(req.headers)); res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ app: 'claude-tracker', proof: '0'.repeat(64) })); });
+  impostor.on('upgrade', (req, socket) => { got.push(req.url + JSON.stringify(req.headers)); socket.end(); });
+  await new Promise((r) => impostor.listen(PORT, '127.0.0.1', r));
+  try {
+    const put = (s) => fs.writeFileSync(path.join(data, 'server.json'), JSON.stringify({ ...s, pid: process.pid }), { mode: 0o600 });
+    put(from);
+    assert.match(await cli('fallback'), /is not the tracker: no key was sent/);
+    assert.match(await cli('sync', 'serve'), /is not the tracker: no key was sent/);
+    assert.ok(got.length >= 2);
+    for (const g of got) for (const k of [secret('owner.key'), from.token]) assert.ok(!g.includes(k), g);
+    // A tracker of before this never said it could prove itself, and is still talked to.
+    const { proof, ...before } = from;
+    assert.equal(proof, 1);
+    put(before);
+    await cli('fallback');
+    assert.ok(got.some((g) => g.includes(secret('owner.key'))));
+  } finally { await new Promise((r) => { impostor.close(r); impostor.closeAllConnections(); }); fs.rmSync(path.join(data, 'server.json'), { force: true }); }
+  await serve();
+});
+
 test('a proxy\'s name is answered once the owner adds it, for reading only', async () => {
   const host = 'tracker.example';
   assert.equal(cli('hosts', 'add', 'Tracker.example').status, 0);

@@ -838,6 +838,13 @@ director's service. Never give it to the director itself. A request with it:
   refused (403);
 - can't read the director's events or post in its thread.
 
+A client on this machine can have the tracker show who it is before it sends a key,
+so none goes to a program that took the port while the tracker was down. Where
+`~/.claude/tracker/server.json` has `"proof": 1`, ask `GET /api/proof?nonce=<64 hex
+digits, new each time>`: the answer's `proof` has to be the HMAC-SHA256, in hex, of
+`claude-tracker proof\n<port>\n<nonce>\n` with that file's `token` as the key.
+The commands here do; a client that doesn't is answered as before.
+
 ### The board: sessions sharing work
 
 A project's sessions can keep one board: tasks and who has each, the commands
