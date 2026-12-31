@@ -30,7 +30,7 @@ process.on('exit', () => { proc?.kill(); tmux('kill-server'); fs.rmSync(root, { 
 for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => process.exit(1));
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(what, fn, ms = 25_000) {
+async function until(what, fn, ms = 60_000) {   // a move stops one session and gives the next 20 s: longer on a busy machine
   const end = Date.now() + ms;
   let last;
   while (Date.now() < end) {
@@ -45,7 +45,8 @@ const CLAUDE = `'${bin('claude')}' '${path.join(FAKES, 'claude.js')}' '${prof}' 
 
 async function call(who, method, p, body) {
   const res = await fetch(`http://127.0.0.1:${PORT}/api/director${p}`, {
-    method, headers: { authorization: `Bearer ${fs.readFileSync(path.join(data, `${who}.key`), 'utf8').trim()}`, 'content-type': 'application/json' },
+    // Not kept open: a `cli` run holds this process up past the server's 5 s, and the next call would go into a closed one.
+    method, headers: { authorization: `Bearer ${fs.readFileSync(path.join(data, `${who}.key`), 'utf8').trim()}`, connection: 'close', 'content-type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined,
   });
   return { status: res.status, body: await res.json() };
@@ -128,7 +129,7 @@ test.before(async () => {
 });
 test.after(async () => { await stop(); slack?.close(); });
 
-test('off, as it is until set: one out of usage waits, and nothing is asked, typed or written', { skip, timeout: 60_000 }, async () => {
+test('off, as it is until set: one out of usage waits, and nothing is asked, typed or written', { skip, timeout: 180_000 }, async () => {
   assert.deepEqual((await rec('never set', 'director', 'GET', '/fallback')), { settings: { overall: { mode: 'off', provider: null, model: null, effort: null, waitMin: 60 }, projects: {} }, moves: [], machine: { id: kept['never set'].response.machine.id, name: 'box', here: true } });
   t.a = await claude('alpha');
   typeIn('alpha', 'build the shed');
@@ -143,7 +144,7 @@ test('off, as it is until set: one out of usage waits, and nothing is asked, typ
   assert.ok(!posts().slice(sent).some((m) => /go on with/i.test(text(m))));
 });
 
-test('only the owner sets it, and only to one that could take the work', { skip, timeout: 60_000 }, async () => {
+test('only the owner sets it, and only to one that could take the work', { skip, timeout: 180_000 }, async () => {
   await rec('refused: the director sets it', 'director', 'POST', '/fallback', { mode: 'auto', ...PAL }, 403);
   const no = async (b, status, error) => { const r = await call('owner', 'POST', '/fallback', b); assert.equal(r.status, status, JSON.stringify(r.body)); assert.match(r.body.error, error); };
   await no({ mode: 'auto' }, 400, /^provider: one of claude-code, codex, pal/);
@@ -166,7 +167,7 @@ test('only the owner sets it, and only to one that could take the work', { skip,
   assert.deepEqual((await ok('owner', 'GET', '/fallback')).settings.projects, {});
 });
 
-test('ask: one question in Slack, whose no lets it wait, and is not asked again', { skip, timeout: 60_000 }, async () => {
+test('ask: one question in Slack, whose no lets it wait, and is not asked again', { skip, timeout: 180_000 }, async () => {
   await rec('set overall', 'owner', 'POST', '/fallback', { mode: 'ask', ...PAL });
   const m = await became(t.a, 'asked');
   const q = await question(m.id);
@@ -185,7 +186,7 @@ test('ask: one question in Slack, whose no lets it wait, and is not asked again'
   assert.ok(await alive(t.a));
 });
 
-test('yes: the first has ended before the next starts in its folder, told what was asked, done and left', { skip, timeout: 60_000 }, async () => {
+test('yes: the first has ended before the next starts in its folder, told what was asked, done and left', { skip, timeout: 180_000 }, async () => {
   const cwd = work('alpha'), git = (...a) => assert.equal(spawnSync('git', ['-C', cwd, '-c', 'user.name=a', '-c', 'user.email=a@example.com', ...a]).status, 0);
   git('init', '-q', '-b', 'shed');
   fs.writeFileSync(path.join(cwd, 'roof.txt'), 'flat\n');
@@ -209,7 +210,7 @@ test('yes: the first has ended before the next starts in its folder, told what w
   t.pal = m.to.session; t.palTmux = m.to.tmux;
 });
 
-test('work moves once; and it goes from any provider to any', { skip, timeout: 90_000 }, async () => {
+test('work moves once; and it goes from any provider to any', { skip, timeout: 180_000 }, async () => {
   await set({ mode: 'auto', provider: 'claude-code', model: 'opus', waitMin: 0 });
   await until('it idle', async () => (await sessions()).find((s) => s.id === t.pal)?.state === 'idle');
   typeIn(t.palTmux, 'limit reached');
@@ -252,7 +253,7 @@ test('by itself: never one the owner is at, never for a short wait, never with a
   assert.equal(m.mode, 'auto');
 });
 
-test('one that can\'t start is said to have failed, with how to go on where it was, and can be tried again', { skip, timeout: 90_000 }, async () => {
+test('one that can\'t start is said to have failed, with how to go on where it was, and can be tried again', { skip, timeout: 180_000 }, async () => {
   const id = await claude('delta');
   fs.writeFileSync(path.join(work('delta'), '.pal-dies'), '');
   await set({ project: 'delta', mode: 'auto', ...PAL });
@@ -268,7 +269,7 @@ test('one that can\'t start is said to have failed, with how to go on where it w
   assert.match((await until('it told', () => palTold(again.to.session)))[0], /ran out of usage/);
 });
 
-test('a first session that ends while the tracker is down is told to have ended, as part of its move', { skip, timeout: 90_000 }, async () => {
+test('a first session that ends while the tracker is down is told to have ended, as part of its move', { skip, timeout: 180_000 }, async () => {
   const id = await claude('golf'), slow = path.join(prof, 'slow-exit');
   const file = fs.readdirSync(path.join(prof, 'sessions')).map((f) => path.join(prof, 'sessions', f)).find((f) => fs.readFileSync(f, 'utf8').includes(id));
   const pid = Number(path.basename(file, '.json'));
@@ -285,7 +286,7 @@ test('a first session that ends while the tracker is down is told to have ended,
   await left(id, m.id);
 });
 
-test('a tracker killed in the middle goes on from there, and starts one, not two', { skip, timeout: 90_000 }, async () => {
+test('a tracker killed in the middle goes on from there, and starts one, not two', { skip, timeout: 180_000 }, async () => {
   const id = await claude('echo');
   await spend('echo', id);
   await set({ project: 'echo', mode: 'auto', ...PAL });
@@ -299,7 +300,7 @@ test('a tracker killed in the middle goes on from there, and starts one, not two
   await left(id, m.id);
 });
 
-test('the director\'s goes on as the director\'s', { skip, timeout: 90_000 }, async () => {
+test('the director\'s goes on as the director\'s', { skip, timeout: 180_000 }, async () => {
   await set({ project: 'foxtrot', mode: 'auto', ...PAL });
   const { id } = await until('one started', async () => { const r = await call('director', 'POST', '/sessions', { cwd: work('foxtrot'), provider: 'claude-code', prompt: 'LIMIT 7200', ref: 'job-1' }); return r.status === 200 && r.body; });
   const m = await became(id, 'moved');

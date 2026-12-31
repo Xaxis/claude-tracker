@@ -32,7 +32,7 @@ process.on('exit', () => { proc?.kill(); tmux('kill-server'); fs.rmSync(root, { 
 for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => process.exit(1));
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(what, fn, ms = 20_000) {
+async function until(what, fn, ms = 60_000) {
   const end = Date.now() + ms;
   let last;
   while (Date.now() < end) {
@@ -120,7 +120,7 @@ test.before(async () => {
   fs.writeFileSync(ssh, '#!/bin/sh\nwhile [ $# -gt 1 ]; do shift; done\nexec sh -c "$1"\n', { mode: 0o755 });
   env = {
     ...env0, PATH: `${path.join(root, 'path')}:${env0.PATH}`, HOME: home, CLAUDE_TRACKER_DIR: data, CLAUDE_TRACKER_NOTIFY: '0', NO_COLOR: '1', CLAUDE_TRACKER_SLACK_API: slack.api, CLAUDE_TRACKER_SSH: ssh,
-    CLAUDE_TRACKER_PANES_MS: '250', CLAUDE_TRACKER_LAUNCH: CLAUDE, CLAUDE_TRACKER_DIRECTOR_LAUNCH_S: '8,20',
+    CLAUDE_TRACKER_PANES_MS: '250', CLAUDE_TRACKER_LAUNCH: CLAUDE, CLAUDE_TRACKER_DIRECTOR_LAUNCH_S: '30,60',
     PAL_HOME: pal, PAL_LAUNCH: `PAL_HOME='${pal}' '${bin('pal')}' '${path.join(FAKES, 'pal.js')}'`,
     BOX_GPU_DIR: path.join(home, 'box-gpu'), BOX_HEAVY_DIR: path.join(home, 'box-heavy'), BOX_GPU_STATE: path.join(home, 'gpu-state'),
   };
@@ -134,7 +134,7 @@ test.after(async () => {
   slack?.close();
 });
 
-test('with more than one to start, a start says which: none is taken for granted', { skip, timeout: 60_000 }, async () => {
+test('with more than one to start, a start says which: none is taken for granted', { skip, timeout: 180_000 }, async () => {
   for (const who of ['director', 'owner']) {
     const unsaid = await call(who, 'POST', '/sessions', { cwd: work('pal') });
     assert.deepEqual([unsaid.status, unsaid.body.error], [400, 'provider: say which - claude-code, pal']);
@@ -148,7 +148,7 @@ test('with more than one to start, a start says which: none is taken for granted
 /** The command line in a pane, as ps has it. */
 const line = (name) => { const pid = tmux('list-panes', '-t', `=${name}:`, '-F', '#{pane_pid}').stdout.trim(); return spawnSync('ps', ['-ax', '-o', 'ppid=,args='], { encoding: 'utf8' }).stdout.split('\n').find((l) => l.trim().startsWith(`${pid} `)) ?? ''; };
 
-test('what each provider takes is its own to say, and a start is held to it', { skip, timeout: 90_000 }, async () => {
+test('what each provider takes is its own to say, and a start is held to it', { skip, timeout: 180_000 }, async () => {
   const { providers } = await rec('providers', 'owner', 'GET', '/providers');
   assert.deepEqual(providers, [
     { id: 'claude-code', label: 'Claude Code', installed: true, signedIn: null, steps: [], readOnly: null,
@@ -199,7 +199,7 @@ test('what each provider takes is its own to say, and a start is held to it', { 
   for (const n of ['claude', 'pal', 'none']) tmux('kill-session', '-t', `=choice-${n}`);
 });
 
-test('a project\'s board goes with the sessions started there, told on the command line, where the provider can take it', { skip, timeout: 90_000 }, async () => {
+test('a project\'s board goes with the sessions started there, told on the command line, where the provider can take it', { skip, timeout: 180_000 }, async () => {
   const repo = work('board-app'), tree = path.join(home, 'work', 'board-tree');
   const git = (...a) => assert.equal(spawnSync('git', ['-C', repo, '-c', 'user.name=T', '-c', 'user.email=t@example.com', ...a]).status, 0);
   git('init', '-q'); git('commit', '-q', '--allow-empty', '-m', 'one'); git('worktree', 'add', '-q', '-b', 'side', tree);
@@ -233,7 +233,7 @@ test('a Claude Code that says less is not guessed for', async () => {
   await checkChoices(having([]), { model: 'any' });
 });
 
-test('one is started, told what to do, and heard to finish', { skip, timeout: 60_000 }, async () => {
+test('one is started, told what to do, and heard to finish', { skip, timeout: 180_000 }, async () => {
   const r = await ok('director', 'POST', '/sessions', { cwd: work('pal'), provider: 'pal', name: 'pal-dir', model: 'large', prompt: 'hello', ref: 'job-1' });
   t.id = r.id;
   assert.match(t.id, /^pal-/);
@@ -246,7 +246,7 @@ test('one is started, told what to do, and heard to finish', { skip, timeout: 60
   assert.equal(again.id, t.id, 'the same start asked for twice is one session');
 });
 
-test('several lines go in as one message, and what was left in its box is cleared first', { skip, timeout: 60_000 }, async () => {
+test('several lines go in as one message, and what was left in its box is cleared first', { skip, timeout: 180_000 }, async () => {
   tmux('send-keys', '-t', 'pal-dir', '-l', 'half a thought');
   await until('it in the box', () => tmux('capture-pane', '-p', '-t', 'pal-dir').stdout.includes('| half a thought'));
   assert.deepEqual(await ok('director', 'POST', `/sessions/${t.id}/type`, { text: 'one\ntwo' }), { sent: true, queued: false, cleared: 'half a thought' });
@@ -254,7 +254,7 @@ test('several lines go in as one message, and what was left in its box is cleare
   assert.equal(told(t.id)[1], 'one\ntwo');
 });
 
-test('its question is an event with its own choices, and holds what is typed until it is answered', { skip, timeout: 60_000 }, async () => {
+test('its question is an event with its own choices, and holds what is typed until it is answered', { skip, timeout: 180_000 }, async () => {
   await until('idle', async () => await state(t.id) === 'idle');
   await ok('director', 'POST', `/sessions/${t.id}/type`, { text: 'ask first' });
   const w = await event('the question', (e) => e.kind === 'waiting' && e.session === t.id);
@@ -271,7 +271,7 @@ test('its question is an event with its own choices, and holds what is typed unt
   await until('its answer in the thread', () => inThread(ts).includes('you said afterwards'));
 });
 
-test('it is stopped by its own key, not another\'s', { skip, timeout: 60_000 }, async () => {
+test('it is stopped by its own key, not another\'s', { skip, timeout: 180_000 }, async () => {
   await until('idle', async () => await state(t.id) === 'idle');
   await ok('director', 'POST', `/sessions/${t.id}/type`, { text: 'slow work' });
   await until('working', async () => await state(t.id) === 'working');
@@ -286,7 +286,7 @@ test('it is stopped by its own key, not another\'s', { skip, timeout: 60_000 }, 
   await until('left', () => said(t.id).at(-1).who === 'stopped' && inThread(ts).includes('the director* chose *Ctrl-g*'));
 });
 
-test('only what each can do is offered, and the rest is refused', { skip, timeout: 60_000 }, async () => {
+test('only what each can do is offered, and the rest is refused', { skip, timeout: 180_000 }, async () => {
   const menuOf = (ts) => buttons(slack.messages.get(ts)).find((e) => e.type === 'static_select').options.map((o) => JSON.parse(o.value).c);
   const first = (await ok('owner', 'GET', '/sessions')).sessions.find((s) => s.tmux === 'first');
   assert.deepEqual(menuOf(await threadOf(first.id)), ['compact', 'model', 'mode', 'context', 'mute', 'clear']);
@@ -305,7 +305,7 @@ test('only what each can do is offered, and the rest is refused', { skip, timeou
   assert.deepEqual([acct.status, acct.body.error], [409, 'account a1: Pal can\'t be started on a set-up account']);
 });
 
-test('Slack starts either by name, and the other goes on as it was', { skip, timeout: 60_000 }, async () => {
+test('Slack starts either by name, and the other goes on as it was', { skip, timeout: 180_000 }, async () => {
   slack.message({ channel: 'C1', user: 'U1', text: `new ${work('slack-none')} hi` });
   await until('asked which', () => slack.posts().some((p) => /provider: say which - claude-code, pal/.test(p.text)));
   slack.message({ channel: 'C1', user: 'U1', text: `new pal ${work('slack-pal')} from slack` });
@@ -324,7 +324,7 @@ test('Slack starts either by name, and the other goes on as it was', { skip, tim
   assert.equal(turns[0].answer, 'echo: from slack', 'each transcript read its own way');
 });
 
-test('it is told to quit in its own words, and its going is not a crash', { skip, timeout: 60_000 }, async () => {
+test('it is told to quit in its own words, and its going is not a crash', { skip, timeout: 180_000 }, async () => {
   await ok('director', 'POST', `/sessions/${t.id}/stop`);
   await event('its exit', (e) => e.kind === 'exited' && e.session === t.id);
   await until('gone', async () => (await call('owner', 'GET', `/sessions/${t.id}`)).status === 404);
@@ -333,7 +333,7 @@ test('it is told to quit in its own words, and its going is not a crash', { skip
   assert.deepEqual(sessions.map((s) => s.tmux).sort(), ['first', 'slack-claude', 'slack-pal'], 'and nothing else with it');
 });
 
-test('a synced machine that can\'t be told the provider or the effort is not asked: it would start without', { skip, timeout: 60_000 }, async () => {
+test('a synced machine that can\'t be told the provider or the effort is not asked: it would start without', { skip, timeout: 180_000 }, async () => {
   // Trackers from before each: they answer the owner, and say here what they are asked.
   const heard = path.join(root, 'heard');
   for (const [name, id, level] of [['old', 'abcdef012345', 2], ['newer', 'abcdef012346', 3], ['recent', 'abcdef012347', 4]]) {

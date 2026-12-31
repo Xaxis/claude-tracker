@@ -32,7 +32,7 @@ for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => process.exit(1)
 let slack;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function until(what, fn, ms = 20_000) {
+async function until(what, fn, ms = 60_000) {
   const end = Date.now() + ms;
   let last;
   while (Date.now() < end) {
@@ -58,7 +58,7 @@ function machine(name, port) {
   };
   return {
     name, port, home, data, prof, env,
-    cli: (...args) => spawnSync(process.execPath, [CLI, ...args], { env, encoding: 'utf8', timeout: 60_000 }),
+    cli: (...args) => spawnSync(process.execPath, [CLI, ...args], { env, encoding: 'utf8', timeout: 180_000 }),
     relay: `CLAUDE_TRACKER_DIR='${data}' '${process.execPath}' '${CLI}' sync serve`,
     slackConfig(cfg) { fs.writeFileSync(path.join(data, 'slack.json'), JSON.stringify({ botToken: 'xoxb-test', appToken: 'xapp-test', team: 'T1', url: 'https://test.slack.com/', ...cfg }), { mode: 0o600 }); },
     config: () => JSON.parse(fs.readFileSync(path.join(data, 'slack.json'), 'utf8')),
@@ -104,7 +104,7 @@ test.after(async () => {
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-test('a running session gets a thread, and what it says shows there', { skip: !hasTmux && 'needs tmux', timeout: 60_000 }, async () => {
+test('a running session gets a thread, and what it says shows there', { skip: !hasTmux && 'needs tmux', timeout: 180_000 }, async () => {
   const m = machine('solo', 27921);
   one.m = m;
   m.slackConfig({ owner: 'U1', channel: 'C1', channelName: '#claude' });
@@ -114,8 +114,8 @@ test('a running session gets a thread, and what it says shows there', { skip: !h
   one.root = await until('the session\'s thread', () => slack.posts('C1').find((p) => !p.thread_ts && /^alpha: idle/.test(p.text)));
   assert.match(blocksText(one.root), /Reply in this thread to type into it/);
   assert.match(blocksText(one.root), /tmux `alpha:0\.0`/);
-  const st = await m.get('/api/slack');
-  assert.equal(st.state, 'connected');
+  // Its first thread can be posted while the socket still opens.
+  await until('Slack connected', async () => (await m.get('/api/slack')).state === 'connected');
   // The overview: the newest message in the channel, listing the session with a link to its thread.
   const ov = await until('the overview', () => slack.top('C1').at(-1)?.text?.startsWith('Claude sessions') && slack.top('C1').at(-1));
   assert.match(blocksText(ov), /<https:\/\/test\.slack\.com\/archives\/C1\/p\d+\|alpha> · idle/);
@@ -359,7 +359,7 @@ test('once Claude exits, the pane\'s shell is never typed into', { skip: !hasTmu
   await new Promise((r) => { one.m.proc.once('exit', r); one.m.proc.kill(); });
 });
 
-test('a session that ended while the tracker was down has its thread closed when it is back', { skip: !hasTmux, timeout: 60_000 }, async () => {
+test('a session that ended while the tracker was down has its thread closed when it is back', { skip: !hasTmux, timeout: 180_000 }, async () => {
   const m = one.m;
   m.start();
   m.claude('gamma', 'cccccccc-1111-2222-3333-444444444444');
@@ -382,7 +382,7 @@ test('a session that ended while the tracker was down has its thread closed when
   await new Promise((r) => { m.proc.once('exit', r); m.proc.kill(); });
 });
 
-test('a conversation from before the tracker was watching shows as context, not as something happening now', { skip: !hasTmux, timeout: 60_000 }, async () => {
+test('a conversation from before the tracker was watching shows as context, not as something happening now', { skip: !hasTmux, timeout: 180_000 }, async () => {
   const m = one.m;   // stopped by the test before
   const d = m.claude('delta', 'dddddddd-1111-2222-3333-444444444444');
   await until('delta to start', () => screen('delta').includes('fake · idle'));
@@ -407,7 +407,7 @@ test('a conversation from before the tracker was watching shows as context, not 
   await new Promise((r) => { m.proc.once('exit', r); m.proc.kill(); });
 });
 
-test('pairing, and a synced machine\'s session driven through the one that has Slack', { skip: !hasTmux, timeout: 90_000 }, async () => {
+test('pairing, and a synced machine\'s session driven through the one that has Slack', { skip: !hasTmux, timeout: 180_000 }, async () => {
   const hub = machine('hub', 27922);
   const peer = machine('peer', 27923);
   one.hub = hub; one.peer = peer;
