@@ -4,6 +4,7 @@ import { execFile, spawn } from 'node:child_process';
 import { DATA_DIR, HOME, REPO_DIR, ensureDataDir } from './paths.js';
 import { APPS, CORES } from './names.js';
 import { serviceStatus } from './service.js';
+import { KEYS_FILE, acceptedIn, placeOf, readRelease } from './release.js';
 
 /**
  * Keeping the tracker, and claude-core where it is installed, up to date by
@@ -17,6 +18,9 @@ import { serviceStatus } from './service.js';
  * process of the old one (update-run.js), which goes back to the old commit if
  * it does not answer; claude-core's guard has to refuse and allow what it
  * should. A commit that failed is not tried again; the next one is.
+ *
+ * Once the version running carries a release key, the tracker goes only to what
+ * the owner signed (release.js); what else is on main is said, not installed.
  */
 
 const DAY = 86400e3;
@@ -33,6 +37,9 @@ function writeJson(f, d) {
   fs.writeFileSync(tmp, `${JSON.stringify(d, null, 2)}\n`);
   fs.renameSync(tmp, f);
 }
+
+/** What the version running takes, read as it started: never what is in a version being fetched. */
+const RELEASES = acceptedIn(REPO_DIR);
 
 export const updateState = () => readJson(STATE) ?? {};
 /** Change what is kept of one checkout ('tracker' or 'core'), beside the rest. */
@@ -69,13 +76,17 @@ export const git = (dir, ...args) => run('git', ['-C', dir, ...args], { ms: 60_0
  * How a checkout stands to its origin: { behind, to } where it may be moved to
  * `to`; `why` it may not, and `stuck` when only the owner can change that.
  */
-export async function lookAt(dir, names, { cwds = [], bad = [], now = Date.now() } = {}) {
+export async function lookAt(dir, names, { cwds = [], bad = [], now = Date.now(), release = null } = {}) {
+  const signed = !!release && (release.broken || release.keys.length > 0);
+  if (release?.broken) return { why: `its ${KEYS_FILE} cannot be read`, stuck: true };
   const top = await git(dir, 'rev-parse', '--show-toplevel', '--absolute-git-dir', '--path-format=absolute', '--git-common-dir');
   const [root, own, common] = top.out.split('\n');
   if (!top.ok || root !== fs.realpathSync(dir)) return { why: 'it is not a git checkout', stuck: true };
   if (own !== common) return { why: 'it is a worktree', stuck: true };
   const url = (await git(dir, 'config', '--get', 'remote.origin.url')).out;
-  if (!names.includes(path.basename(url).replace(/\.git\/?$/, ''))) return { why: 'its origin is another repository', stuck: true };
+  // As git would reach it, with whatever its settings put in place of the address.
+  const known = signed ? release.origins.map(placeOf).includes(placeOf((await git(dir, 'remote', 'get-url', 'origin')).out)) : names.includes(path.basename(url).replace(/\.git\/?$/, ''));
+  if (!known) return { why: 'its origin is another repository', stuck: true };
 
   // Where the code is worked on it moves by hand: seen from what was done here, so there is nothing to remember to set.
   const pushes = (await git(dir, 'log', '-g', '--remotes=origin', '--date=unix', '--format=%gd|%gs')).out.split('\n');
@@ -85,21 +96,41 @@ export async function lookAt(dir, names, { cwds = [], bad = [], now = Date.now()
 
   const set = (await git(dir, 'symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD')).out;
   const main = set ? set.replace(/^origin\//, '') : 'main';
-  const got = await git(dir, 'fetch', '-q', 'origin', `+refs/heads/${main}:refs/remotes/origin/${main}`);
+  const got = await git(dir, 'fetch', '-q', 'origin', '--no-tags', `+refs/heads/${main}:refs/remotes/origin/${main}`, ...(signed ? ['+refs/tags/release/*:refs/releases/*'] : []));
   if (!got.ok) return { unreachable: true };
   const count = async (range) => Number((await git(dir, 'rev-list', '--count', range)).out);
-  const to = (await git(dir, 'rev-parse', `refs/remotes/origin/${main}`)).out;
+  const tip = (await git(dir, 'rev-parse', `refs/remotes/origin/${main}`)).out;
   const from = (await git(dir, 'rev-parse', 'HEAD')).out;
-  const behind = await count(`${from}..${to}`);
-  const no = (why, stuck = true) => ({ behind, why, stuck });
+  const behind = await count(`${from}..${tip}`);
+  const no = (why, stuck = true, more = {}) => ({ behind, why, stuck, ...more });
   if (!behind) return { behind };
   if ((await git(dir, 'symbolic-ref', '-q', '--short', 'HEAD')).out !== main) return no(`it is not on ${main}`);
-  if (await count(`${to}..${from}`)) return no('it has commits of its own');
+  if (await count(`${tip}..${from}`)) return no('it has commits of its own');
   const st = await git(dir, 'status', '--porcelain');
   if (!st.ok || st.out) return no('it has changes of its own');
+  const next = signed ? await signedAhead(dir, `${from}..${tip}`, release) : { to: tip };
+  if (!next.to) return no(next.why, next.wrong, { unsigned: true });
+  const { to } = next;
   if (bad.includes(to)) return no(`${to.slice(0, 7)} did not work there, so it went back; the next version will be tried`);
   if (cwds.some((c) => c === root || c?.startsWith(root + path.sep))) return no('a session is working in it', false);
-  return { behind, from, to };
+  return { behind, from, to, ...(signed ? { release: next.n } : {}) };
+}
+
+/**
+ * The newest release signed by a key this version takes, among the commits
+ * ahead, or why there is none. One signed by a key only a later release brings
+ * waits for that release; a number already had is never had again.
+ */
+async function signedAhead(dir, range, { keys, last = 0 }) {
+  const ahead = new Set((await git(dir, 'rev-list', range)).out.split('\n'));
+  const tags = (await git(dir, 'for-each-ref', 'refs/releases', '--format=%(refname:lstrip=2)%00%(*objectname)%00%(contents)%00%01')).out.split('\x01');
+  const found = tags.map((t) => t.trim().split('\0')).filter((t) => ahead.has(t[1]))
+    .map(([name, commit, text]) => ({ name, commit, is: readRelease(text, keys) }));
+  const right = found.filter((r) => r.is?.signed && r.is.commit === r.commit && String(r.is.n) === r.name).sort((a, b) => b.is.n - a.is.n)[0];
+  if (right && right.is.n > last) return { to: right.commit, n: right.is.n };
+  if (right) return { wrong: true, why: `release ${right.is.n} is not newer than release ${last}, which it has had` };
+  if (found.length) return { wrong: true, why: `release ${found.map((r) => r.name).join(', ')} is not signed by a key this version takes` };
+  return { wrong: false, why: `${ahead.size} newer commit${ahead.size === 1 ? ' is' : 's are'} not in a signed release` };
 }
 
 /* --- moving one ------------------------------------------------------------------- */
@@ -115,7 +146,7 @@ const failed = (which, from, to, why) => {
     last: { from, to, at: Date.now(), ok: false, error: why }, bad: [...(updateState()[which]?.bad ?? []), to].slice(-20) });
 };
 export const outcome = {
-  worked: (which, from, to) => note(which, { behind: 0, why: null, stuck: false, last: { from, to, at: Date.now(), ok: true } }),
+  worked: (which, from, to, release) => note(which, { behind: 0, why: null, stuck: false, ...(release ? { release } : {}), last: { from, to, at: Date.now(), ok: true } }),
   failed,
 };
 
@@ -153,13 +184,13 @@ export function startUpdates({ port, cwds, idle, serial, newer, log = console.er
 
   async function one(which, dir, names) {
     const was = updateState()[which] ?? {};
-    const at = await lookAt(dir, names, { cwds: cwds(), bad: was.bad });
+    const at = await lookAt(dir, names, { cwds: cwds(), bad: was.bad, release: which === 'tracker' ? { ...RELEASES, last: was.release } : null });
     if (at.unreachable) {
       const since = was.unreachable ?? Date.now();
       note(which, { unreachable: since, ...(Date.now() - since > DAY ? { why: 'its origin has not been reached for a day', stuck: true } : {}) });
       return null;
     }
-    note(which, { checkedAt: Date.now(), unreachable: null, behind: at.behind ?? null, why: at.why ?? null, stuck: !!at.stuck });
+    note(which, { checkedAt: Date.now(), unreachable: null, behind: at.behind ?? null, why: at.why ?? null, stuck: !!at.stuck, unsigned: !!at.unsigned });
     return at.to ? at : null;
   }
 
@@ -202,7 +233,7 @@ export function startUpdates({ port, cwds, idle, serial, newer, log = console.er
 /** This machine's, for its own dashboards and the machines it syncs with. */
 export function updateSummary() {
   const d = updateState();
-  const of = (x) => (x ? { behind: x.behind ?? null, why: x.why ?? null, stuck: !!x.stuck, last: x.last ?? null } : null);
+  const of = (x) => (x ? { behind: x.behind ?? null, why: x.why ?? null, stuck: !!x.stuck, last: x.last ?? null, ...(x.unsigned ? { unsigned: true } : {}) } : null);
   return { on: updatesOn(), tracker: of(d.tracker), core: of(d.core) };
 }
 
@@ -220,6 +251,7 @@ export function updateNote(name, version, up) {
     if (!up.on) return `${lead}, and updating itself is off there: \`claude-tracker update on\` there.`;
     return up.tracker?.why ? `${lead} and does not update: ${up.tracker.why}.` : `${lead}. It updates itself within minutes.`;
   }
+  if (up?.on && up.tracker?.unsigned && up.tracker.stuck) return `A newer claude-tracker is not installed on ${on}: ${up.tracker.why}.`;
   if (up?.on && up.core?.stuck) return `claude-core on ${on} does not update: ${up.core.why}.`;
   return null;
 }

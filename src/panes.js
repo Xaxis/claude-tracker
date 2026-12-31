@@ -50,6 +50,14 @@ function exec(cmd, args, { input, timeout = 5000, maxBuffer = 4 << 20 } = {}) {
 
 /** Whether a session runs on the tmux server something was started on: pane ids are each server's own, and repeat. One server can go by two paths, as in /tmp and /private/tmp on a Mac. */
 export const onServer = (s, started) => started.socket == null || s.socket == null || s.socket === started.socket || real(s.socket) === real(started.socket);
+/**
+ * A folder as `new-session -c` takes it, which expands formats: `#(cmd)` in a
+ * name would be run. Doubled, a # is itself; before a [ it already is. A ; at
+ * its end would end the command. Nothing else given to tmux both comes from
+ * outside and is expanded: session names are made of letters, digits, _ and -,
+ * and typed text goes to send-keys.
+ */
+const unexpanded = (dir) => dir.replace(/#+(?![#[])/g, '$&$&').replace(/;$/, '\\;');
 const tmux = (socket, args, opts) => exec('tmux', socket ? ['-S', socket, ...args] : args, opts);
 
 /**
@@ -676,7 +684,7 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
     const base = String(wanted ?? path.basename(full)).replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 40) || agent.program;
     let name = base;
     for (let i = 2; names.has(name); i++) name = `${base}-${i}`;
-    const [pane, at] = (await tmux(socket, ['new-session', '-d', '-s', name, '-c', full, '-P', '-F', '#{pane_id} #{socket_path}',
+    const [pane, at] = (await tmux(socket, ['new-session', '-d', '-s', name, '-c', unexpanded(full), '-P', '-F', '#{pane_id} #{socket_path}',
       // Marked in the same breath, so one started just as the tracker stopped is known when it is back.
       ...(tag ? [';', 'set-option', '-t', `=${name}:`, '@ct_start', tag] : [])])).trim().split(/ (.*)/);
     socket ??= at || null;   // the default server, by the path its sessions name it by

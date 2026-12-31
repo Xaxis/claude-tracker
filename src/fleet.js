@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import { machine } from './replica.js';
 import { setPriority, runNext } from './machine.js';
 import { setLending } from './lending.js';
+import { tidy } from './text.js';
+import { checkDrives } from './drive.js';
 import { previewCleanup, runCleanup } from './cleanup.js';
 
 /**
@@ -33,8 +35,8 @@ export function onPanel(peer, msg) {
   const p = panels.get(peer.id) ?? { id: peer.id, machine: null, storage: null };
   p.name = String(peer.name ?? peer.id).slice(0, 80);
   p.at = Date.now();
-  p.machine = obj(msg.machine);
-  if ('storage' in msg) p.storage = obj(msg.storage);
+  p.machine = tidy(obj(msg.machine));
+  if ('storage' in msg) p.storage = tidy(obj(msg.storage));
   panels.set(peer.id, p);
 }
 
@@ -94,6 +96,7 @@ export async function onBoxControl(link, msg, changed = () => {}) {
       link.heardCtl = true;
       let reply;
       try {
+        checkDrives(link.peer.id);
         let result = null;
         const by = typeof msg.by === 'string' && msg.by.trim() ? msg.by.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 60)
           : `claude-tracker on ${String(link.peer?.name ?? 'another machine').slice(0, 60)}`;

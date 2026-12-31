@@ -286,6 +286,7 @@ td { font-variant-numeric: tabular-nums; }
   max-width: 260px;
 }
 .tooltip.show { opacity: 1; }
+.hit { fill: transparent; cursor: crosshair; }
 .tooltip-title { font-weight: 600; margin-bottom: 4px; }
 .tooltip-row { display: flex; align-items: center; gap: 6px; justify-content: space-between; }
 .tooltip-row span:last-child { font-variant-numeric: tabular-nums; color: var(--text-secondary); }

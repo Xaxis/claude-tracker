@@ -302,9 +302,10 @@ test('the dashboard\'s writes come only from the dashboard itself', { timeout: 1
   delete env.CLAUDE_TRACKER_EXTRA_DIRS;
   const server = spawn(process.execPath, [path.resolve('bin/cli.js'), 'serve', '--no-tui', '--port', String(port)], { env, stdio: 'ignore' });
   try {
+    let token;
     const post = (body, headers = {}) => new Promise((resolve, reject) => {
       const req = http.request({ host: '127.0.0.1', port, path: '/api/priority', method: 'POST',
-        headers: { 'content-type': 'application/json', ...headers } }, (res) => {
+        headers: { 'content-type': 'application/json', 'x-tracker-token': token, ...headers } }, (res) => {
         let data = '';
         res.on('data', (c) => { data += c; });
         res.on('end', () => resolve({ status: res.statusCode, body: data ? JSON.parse(data) : null }));
@@ -317,6 +318,7 @@ test('the dashboard\'s writes come only from the dashboard itself', { timeout: 1
       try { up = (await fetch(`http://127.0.0.1:${port}/api/machine`)).ok; } catch { await new Promise((r) => setTimeout(r, 250)); }
     }
     assert.ok(up, 'the server came up');
+    token = /name="tracker-token" content="(\w+)"/.exec(await (await fetch(`http://127.0.0.1:${port}/`)).text())[1];
     const log = path.join(TMP, 'heavy.log');
     fs.writeFileSync(log, '');
     assert.equal((await post({ project: 'bricks', tier: 'high' }, { origin: `http://127.0.0.1:${port}` })).status, 200);

@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { DB_PATH, ensureDataDir } from './paths.js';
+import { DB_PATH, ensureDataDir, privateDb } from './paths.js';
 import { PRICING_ID, repriceSql } from './pricing.js';
 
 const PRAGMAS = `
@@ -313,7 +313,8 @@ CREATE TABLE IF NOT EXISTS sync_machines (
   epoch      TEXT,
   last_seen  INTEGER,
   state      TEXT,
-  state_at   INTEGER
+  state_at   INTEGER,
+  drives     INTEGER NOT NULL DEFAULT 0    -- whether the owner lets it drive this machine (drive.js)
 );
 
 -- Other coding agents - Codex, Gemini CLI and the like (see agents.js and providers/).
@@ -529,7 +530,8 @@ CREATE TABLE IF NOT EXISTS board_entries (
   to_session TEXT,
   to_name    TEXT,
   ref        TEXT,                         -- what a planner's own store calls it
-  doc        TEXT NOT NULL
+  doc        TEXT NOT NULL,
+  via        TEXT                          -- the synced machine it came from, whoever it says wrote it; null: written here
 );
 CREATE INDEX IF NOT EXISTS board_entries_task ON board_entries(task, seq);
 CREATE INDEX IF NOT EXISTS board_entries_project ON board_entries(project, kind);
@@ -605,6 +607,13 @@ function ensureSchema(d) {
     // Added without a new version, which would have every machine sync from the start again.
     if (!d.prepare("SELECT 1 FROM pragma_table_info('director_starts') WHERE name = 'provider'").get()) d.exec("ALTER TABLE director_starts ADD COLUMN provider TEXT DEFAULT 'claude-code'");
     if (!d.prepare("SELECT 1 FROM pragma_table_info('director_starts') WHERE name = 'writes'").get()) d.exec('ALTER TABLE director_starts ADD COLUMN writes INTEGER');
+    if (!d.prepare("SELECT 1 FROM pragma_table_info('board_entries') WHERE name = 'via'").get()) d.exec('ALTER TABLE board_entries ADD COLUMN via TEXT');
+    // Those a version from before this took in, which may also have run again since: known by the machine their id names.
+    d.exec(`UPDATE board_entries SET via = substr(id, 1, instr(id, ':') - 1) WHERE via IS NULL AND EXISTS (SELECT 1 FROM meta WHERE key = 'machine_id')
+      AND substr(id, 1, instr(id, ':') - 1) IS NOT (SELECT value FROM meta WHERE key = 'machine_id')`);
+    // Those synced with before this could be said go on as they did; one met from now on starts without it.
+    if (!d.prepare("SELECT 1 FROM pragma_table_info('sync_machines') WHERE name = 'drives'").get()) d.exec('ALTER TABLE sync_machines ADD COLUMN drives INTEGER NOT NULL DEFAULT 0; UPDATE sync_machines SET drives = 1');
+    d.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('drives_since', ?)").run(String(Date.now()));
     // An index from before syncing existed has sessions and accounts no change
     // was ever logged for; log them all once, so a peer's first sync gets them.
     if (!logged) {
@@ -641,9 +650,11 @@ function ensureSchema(d) {
       if (shared.length) {
         const cols = shared.map(q).join(', ');
         d.exec(`INSERT OR IGNORE INTO ${q(t)} (${cols}) SELECT ${cols} FROM ${q(t + '__old')}`);
+        if (t === 'sync_machines' && !shared.includes('drives')) d.exec('UPDATE sync_machines SET drives = 1');
       }
       d.exec(`DROP TABLE ${q(t + '__old')}`);
     }
+    d.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('drives_since', ?)").run(String(Date.now()));
     // Rows were renumbered, so where other machines had read up to no longer
     // means anything: a new epoch has them start over.
     d.prepare("DELETE FROM meta WHERE key = 'sync_epoch'").run();
@@ -660,8 +671,9 @@ let _db = null;
 
 export function db() {
   if (_db) return _db;
+  if (process.env.NODE_TEST_CONTEXT && !process.env.CLAUDE_TRACKER_DIR) throw new Error('a test has to set CLAUDE_TRACKER_DIR before it loads the tracker: this would be the real index');
   ensureDataDir();
-  _db = new DatabaseSync(DB_PATH);
+  _db = new DatabaseSync(privateDb(DB_PATH));
   _db.exec(PRAGMAS);
   ensureSchema(_db);
   repriceIfChanged(_db);

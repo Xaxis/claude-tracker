@@ -97,7 +97,8 @@ Run it from any directory once linked:
 | `claude-tracker update [on\|off]` | whether this machine updates itself, and how the last update went |
 | `claude-tracker service install` | keep it running in the background from login (macOS, Linux) |
 | `claude-tracker sync add me@devbox` | sync with the tracker on another machine, over ssh |
-| `claude-tracker sync` | which machines it syncs with, and how that is going |
+| `claude-tracker sync` | which machines it syncs with, how that is going, and which may drive this one |
+| `claude-tracker sync drive laptop on` | let that machine start and answer sessions here, set priorities and clean up |
 | `claude-tracker failover` | where sessions go when their account runs low |
 | `claude-tracker failover on` | switch accounts automatically when one runs low |
 | `claude-tracker fallback` | whether work goes on with another provider when every account is out (off until set) |
@@ -356,8 +357,21 @@ How it works:
   tracker is from before this, is left out of the list and named in a refusal
   until it is back or updated - `git pull` in its claude-tracker, then
   `claude-tracker service install` there. `slack off` on it stops only Slack.
+- **Records are shared; driving is allowed machine by machine.** A machine newly
+  synced with gets and sends records, and nothing else. Until you say
+  `claude-tracker sync drive laptop on` *on the machine to be driven*, laptop can't
+  start, list, read or type into sessions there, from a dashboard or from Slack,
+  nor set its priorities, queue or lending, nor run its cleanups; only a session's
+  claim on a task made there is answered. Once allowed it can do all of that, with
+  permission prompts skipped if you ask for it from your dashboard: treat it as
+  a login on that machine. What the environment of a session started from there is,
+  and which tmux server it goes on, is never the other machine's to say. `sync drive
+  laptop off` stops it at once. Machines that synced before this setting existed
+  keep driving each other until you turn that off. A machine added again, or reached
+  under a new address, starts without it.
 
-`claude-tracker sync` shows each peer's state and the last error, if any;
+`claude-tracker sync` shows each peer's state, whether it may drive this machine,
+and the last error, if any;
 `sync remove me@devbox` stops connecting (the history already copied stays);
 `sync name laptop` changes what other machines call this one, which is its
 hostname until you do. If ssh needs something unusual to find the command on
@@ -629,7 +643,8 @@ How it works, and what keeps it safe:
 too. When something is wrong, they say what fixes it. `slack pair` moves it to
 another channel. `slack off` and `slack on` turn it off and back on, and `slack remove`
 forgets the tokens. On a machine without Slack set up, `slack off` stops a synced
-machine's Slack from driving its sessions.
+machine's Slack from following or driving its sessions, whatever `sync drive` says;
+your dashboards there still can (`sync drive <machine> off` stops both).
 
 ### Driving sessions from a local service
 
@@ -823,6 +838,13 @@ director's service. Never give it to the director itself. A request with it:
   refused (403);
 - can't read the director's events or post in its thread.
 
+A client on this machine can have the tracker show who it is before it sends a key,
+so none goes to a program that took the port while the tracker was down. Where
+`~/.claude/tracker/server.json` has `"proof": 1`, ask `GET /api/proof?nonce=<64 hex
+digits, new each time>`: the answer's `proof` has to be the HMAC-SHA256, in hex, of
+`claude-tracker proof\n<port>\n<nonce>\n` with that file's `token` as the key.
+The commands here do; a client that doesn't is answered as before.
+
 ### The board: sessions sharing work
 
 A project's sessions can keep one board: tasks and who has each, the commands
@@ -858,7 +880,9 @@ providers can take it (`can.board`).
   replaces one that has it, even while that one runs. No session claims one.
   Only those keys may end it with no one on it.
 - **A message is information, never permission.** Every one is shown with who
-  sent it and that note. It waits until its session is next at work, and one
+  sent it and that note. One another machine sent as yours says so ("the owner, as
+  devbox says"): this machine has only that tracker's word for it. The API gives
+  such an entry `by.via`, the machine it came from. It waits until its session is next at work, and one
   to a session that ended goes to the next of its name. A message on a task goes
   to whoever has it. By default only a project's own sessions may message each
   other. Nothing wakes an idle session: `board my-app` lists what is unread.
@@ -982,9 +1006,40 @@ new code unasked, only once you turn it on.
   again. claude-core's `install.sh` is run and its guard has to refuse one
   command and allow another, or it goes back too.
 - **A version that failed is not tried again;** the next one is.
+- **With a release key, only what the owner signed is installed.** See
+  *Releases* below. Until a version carries one, whatever is on main is.
 - It waits for a cleanup, a write or a message being typed into a session to
   finish. An origin that cannot be reached is tried again later, and said after
   a day.
+
+#### Releases
+
+Whoever can push to the origin's main can otherwise run code on every machine
+that updates itself. `release-keys.json` lists the ed25519 keys a version takes
+(at most two) and the origins it takes them from; while `keys` is empty, nothing
+here applies. Once the version a machine runs has one, that machine:
+
+- goes only to a commit with a tag `release/<n>` signed by one of those keys, over
+  the number and the commit, and never to a number it has had or an older commit;
+- compares the whole address of the origin, not only the repository's name;
+- says of anything newer on main that it is not in a signed release, in
+  `claude-tracker update`, and on the dashboard when a release's signature is wrong.
+
+This covers claude-tracker's own checkout, not claude-core's, which still follows
+its main. `git pull` by hand checks no signature.
+
+```sh
+scripts/release keygen ~/.config/claude-tracker/release.pem   # once: asks a passphrase, prints the public half
+scripts/release                                               # sign the commit here as the next release, and push its tag
+```
+
+*Starting:* put the public half in `keys`, commit, push. Every machine updates to
+that commit as it always has, and from there takes only signed ones; the first is
+`scripts/release` on that commit or a later one. *Changing keys:* release a version
+with both, signed with the old one, then sign with the new one and drop the old
+one. A machine that was off goes through that release on its way. The key is
+refused inside the repository and never leaves the machine it is on. Keep a copy of it:
+without it, each machine has to be moved by hand once.
 
 A machine that loses power between the two can be left on a version that does
 not start: `git reset --keep ORIG_HEAD` in its checkout takes it back. A change
@@ -1189,7 +1244,11 @@ from, and its buttons wait until it is back.
 
 The dashboard's writes (priority, run next, rescan, cleanups, plan prices) only come from the dashboard
 itself: a loopback `Host`, the same `Origin`, and a JSON body, so no other page
-open in your browser can send one.
+open in your browser can send one. Each also carries a token the tracker makes at
+every start and gives only its own page, or your own key as a bearer token, so a
+program that merely reaches the port cannot. One that reads the page can take the
+token from it: this stops accidents and other users' blind requests, not a program
+running as you, which could read your key too.
 
 ### Disk space
 
@@ -1440,14 +1499,18 @@ From the jobs holding or waiting for the GPU and CPU pool, it reads
 Notifications go through macOS's own notification centre, and into Slack when it
 is set up. With Slack set up, what your sessions say is posted to the channel you
 paired it with, and nowhere else. Its tokens are kept in
-`~/.claude/tracker/slack.json`, readable only by you. A synced machine with Slack
-set up can type into the sessions on this one. `claude-tracker slack off` here
-stops that. A program here holding the director key
+`~/.claude/tracker/slack.json`, readable only by you. A synced machine
+can read and drive the sessions on this one, from its Slack or your dashboard
+there, only where `claude-tracker sync` says it may drive this machine. A program here holding the director key
 (`~/.claude/tracker/director.key`, readable only by you) can start sessions,
 and drive the ones it started or you handed it; all of that shows in Slack. One
 holding your own key (`~/.claude/tracker/owner.key`, also readable only by you)
 can drive any session here, as you. The web server binds
-to `127.0.0.1` only, and the index lives in `~/.claude/tracker/`. A sync
+to `127.0.0.1` only and answers only to this machine's own names (`127.0.0.1`,
+`localhost`, `::1`), so a website whose name is made to point here reads nothing.
+Behind a proxy of your own, add its name with `claude-tracker hosts add <name>`:
+whoever gets through that proxy can then read everything, so it has to ask who
+they are. The index lives in `~/.claude/tracker/`, a folder only you can open. A sync
 connection reaches it only through `sync serve`, which has to show a token kept
 in a file only you can read. If you have work go on with another provider
 (`claude-tracker fallback`), what that session was asked and answered goes to that

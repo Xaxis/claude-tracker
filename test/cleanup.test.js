@@ -97,6 +97,12 @@ test('another machine\'s dashboard sees the dry run and runs a cleanup here, ove
   toLaptop.send = (m) => setImmediate(() => onBoxControl(toBox, JSON.parse(JSON.stringify(m))));
   useLinks(() => [toBox]);
 
+  const { welcome, setDrives } = await import('../src/replica.js');
+  welcome({ id: 'laptop', name: 'the laptop', epoch: 'e', ends: {} });
+  await assert.rejects(ask('box', { k: 'cleanup', cleanup: node.id, step: 'run' }), /is not driven from the laptop/);
+  assert.ok(fs.existsSync(cache), 'nothing runs for a machine the owner has not allowed');
+  setDrives('laptop', true);
+
   const p = await ask('box', { k: 'cleanup', cleanup: sweep.id, step: 'preview' }, 30_000);
   assert.match(p.dryRun, /would delete .*leaked-run-1/, 'the dry run comes back to the dashboard that asked');
   assert.ok(fs.existsSync(leak));

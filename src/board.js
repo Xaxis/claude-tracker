@@ -3,7 +3,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { DATA_DIR, ensureDataDir } from './paths.js';
 import { db, tx } from './db.js';
-import { machine, remoteMachines } from './replica.js';
+import { importEntry, machine, machineCalled, remoteMachines } from './replica.js';
+import { lines, tidy } from './text.js';
 import { projectOf } from './machine.js';
 import { runningEntries } from './api.js';
 
@@ -101,12 +102,11 @@ let inTurn = (fn) => fn();
 export const boardInTurn = (serial) => { inTurn = serial; };
 const inTx = async (fn) => inTurn(() => tx(fn));
 
-const COLS = ['id', 'at', 'seq', 'project', 'task', 'kind', 'by_kind', 'session', 'name', 'machine', 'to_session', 'to_name', 'ref', 'doc'];
+const COLS = ['id', 'at', 'seq', 'project', 'task', 'kind', 'by_kind', 'session', 'name', 'machine', 'to_session', 'to_name', 'ref', 'doc', 'via'];
 
 /** Text as it is kept: no terminal codes, and nothing that looks like a key. */
 export function kept(text) {
-  return String(text ?? '')
-    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '').replace(/[\0-\x08\x0b-\x1f\x7f]/g, '')
+  return lines(String(text ?? ''))
     .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, '[a private key]')
     .replace(/\b(?:sk-|sk_live_|sk_test_|rk_live_|gh[pousr]_|github_pat_|xox[abprs]-|xapp-|AKIA|AIza|re_)[\w-]{12,}|\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]+/g, '[a key]')
     .replace(/(\b\w*(?:api_?key|token|secret|passw(?:or)?d|pwd)\w*["']?\s*[=:]\s*["']?)[^\s"',;]{6,}/gi, '$1[hidden]')
@@ -141,7 +141,7 @@ function write(d, who, e) {
   const row = {
     id: `${machine().id}:${crypto.randomBytes(9).toString('hex')}`, at: Date.now(), seq: e.seq ?? null, project: e.project, task: e.task ?? null, kind: e.kind,
     by_kind: who.kind, session: who.session ?? null, name: who.name ?? null, machine: who.machine ?? machine().id,
-    to_session: e.to?.session ?? null, to_name: e.to?.name ?? null, ref: e.ref ?? null, doc,
+    to_session: e.to?.session ?? null, to_name: e.to?.name ?? null, ref: e.ref ?? null, doc, via: who.via ?? null,
   };
   if (e.kind === 'task') row.task = row.id;
   store(d, row);
@@ -153,7 +153,8 @@ const store = (d, row) => d.prepare(`INSERT INTO board_entries (${COLS.join(', '
 /** An entry as it is shown. */
 const shown = (r) => ({
   id: r.id, at: r.at, project: r.project, task: r.task, kind: r.kind,
-  by: { kind: r.by_kind, session: r.session, name: r.name, machine: r.machine },
+  // `via`: another machine's tracker sent it, and is all there is to say who wrote it.
+  by: { kind: r.by_kind, session: r.session, name: r.name, machine: r.machine, ...(r.via ? { via: { id: r.via, name: machineCalled(r.via) } } : {}) },
   ...(r.to_session || r.to_name ? { to: { session: r.to_session, name: r.to_name } } : {}), ...(r.ref ? { ref: r.ref } : {}), ...JSON.parse(r.doc),
 });
 
@@ -305,7 +306,7 @@ export async function board(op, who, b = {}, { remote = null, owns = () => false
     if (!remote) no(409, 'that task is settled on another machine');
     const { made } = await remote(home, { ask: 'board', what, who, body });
     // Kept at once: the sync brings the same entries, and an entry is stored once.
-    await inTx((d) => { for (const r of made) store(d, r); });
+    await inTx(() => { for (const r of made) importEntry(home, r); });
     return made;
   };
   const about = (extra = {}) => { const t = taskOf(b.task); on(t.project); if (who.kind === 'session' && t.project !== who.project) no(403, `that task is ${t.project}'s`); return { project: t.project, task: t.id, ...extra }; };
@@ -392,10 +393,11 @@ export async function board(op, who, b = {}, { remote = null, owns = () => false
   }
 }
 
-/** A synced machine's tracker, asking to settle a task made here. */
-export async function boardFor({ what, who, body }) {
-  if (!['claim', 'handoff', 'finish'].includes(what)) no(400, 'not something settled here');
-  return { made: await change(what, who, body) };
+/** A synced machine's tracker, asking to settle a task made here: for someone there, whoever it says that is. */
+export async function boardFor(asked, from) {
+  const { what, who, body } = tidy(asked, lines);
+  if (!['claim', 'handoff', 'finish'].includes(what) || !['session', 'director', 'owner'].includes(who?.kind)) no(400, 'not something settled here');
+  return { made: await change(what, { ...who, machine: from, via: from }, body) };
 }
 
 /** Every entry after a cursor, for the owner's or the director's service. A cursor of an index made anew starts over. */

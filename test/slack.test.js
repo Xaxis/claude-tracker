@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
 
 process.env.CLAUDE_TRACKER_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-slack-unit-'));
 test.after(() => fs.rmSync(process.env.CLAUDE_TRACKER_DIR, { recursive: true, force: true }));
-const { toMrkdwn, split, fromSlack, escape, readMessage } = await import('../src/slack.js');
+const { toMrkdwn, split, fromSlack, escape, readMessage, download, call } = await import('../src/slack.js');
 const { parseKeys, resolveDir } = await import('../src/panes.js');
 const { screenOptions, screenDialog, inputBox, readEntry, toolSummary, onePerSession } = await import('../src/providers/claude.js');
 const { toolsLine, parseControl } = await import('../src/bridge.js');
@@ -289,4 +290,45 @@ test('a bare folder name is found where projects are kept; a path is taken as it
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
+});
+
+test('the bot token goes to Slack\'s file host and nowhere else, not even where that sends it on', async () => {
+  const asked = [];
+  const server = http.createServer((req, res) => {
+    asked.push([req.url, req.headers.authorization]);
+    if (req.url === '/moved') res.writeHead(302, { location: '/file' }).end(); else res.end('it');
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const here = `http://127.0.0.1:${server.address().port}`;
+  const real = globalThis.fetch, sent = [];
+  try {
+    for (const url of [`${here}/file`, 'https://files.slack.com.evil.example/x', 'http://files.slack.com/x', 'https://files.slack.com:8443/x', 'https://files.slack.com@evil.example/x', 'https://evil.example/files.slack.com', 'nonsense', undefined]) {
+      await assert.rejects(download('xoxb-1', url), /not a file on Slack/, String(url));
+    }
+    assert.deepEqual(asked, []);
+    globalThis.fetch = async (url, o) => { sent.push([String(url), o.headers.authorization, o.redirect]); return new Response('real'); };
+    assert.equal(String(await download('xoxb-1', 'https://files.slack.com/files-pri/T1-F1/a.txt')), 'real');
+    assert.deepEqual(sent, [['https://files.slack.com/files-pri/T1-F1/a.txt', 'Bearer xoxb-1', 'manual']]);
+    globalThis.fetch = real;
+    process.env.CLAUDE_TRACKER_TEST_SLACK_FILES = here;
+    assert.equal(String(await download('xoxb-1', `${here}/file`)), 'it');
+    await assert.rejects(download('xoxb-1', `${here}/moved`), /302/);
+    assert.deepEqual(asked.map(([u]) => u), ['/file', '/moved'], 'it is not followed');
+  } finally { globalThis.fetch = real; delete process.env.CLAUDE_TRACKER_TEST_SLACK_FILES; server.close(); }
+});
+
+test('only a web or mail link becomes one: no text of a session\'s calls anyone', async () => {
+  for (const u of ['!channel', '!here', '@U123', '#C1', '!subteam^S1', 'javascript:alert(1)', 'file:///etc/passwd', '!channel|x', './a.md']) {
+    assert.equal(toMrkdwn(`see [x](${u})`), `see [x](${u})`);
+  }
+  assert.equal(toMrkdwn('[a](HTTPS://a.example/) [b](http://b.example) [c](mailto:c@c.example)'), '<HTTPS://a.example/|a> <http://b.example|b> <mailto:c@c.example|c>');
+  assert.equal(toMrkdwn('[<!channel>](https://a.example) <!channel>'), '<https://a.example|&lt;!channel&gt;> &lt;!channel&gt;');
+  // The words of a notification, kept beside the blocks: a session's name, or what a command printed.
+  const real = globalThis.fetch;
+  let said;
+  try {
+    globalThis.fetch = async (url, o) => { said = o.body.get('text'); return Response.json({ ok: true }); };
+    await call('xoxb-1', 'chat.postMessage', { text: '<@U1> <!channel>: idle <!date^1^{time}|x>', blocks: [] });
+  } finally { globalThis.fetch = real; }
+  assert.equal(said, '<@U1> &lt;!channel>: idle <!date^1^{time}|x>');
 });

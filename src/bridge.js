@@ -5,7 +5,7 @@ import { DATA_DIR, ensureDataDir } from './paths.js';
 import { db, getMeta, setMeta } from './db.js';
 import { onServer, parseKeys } from './panes.js';
 import { DRIVEN, driverOf, whoIs } from './providers/index.js';
-import { call, queue, socketMode, toMrkdwn, split, readMessage, escape, FATAL } from './slack.js';
+import { call, download, queue, socketMode, toMrkdwn, split, readMessage, escape, FATAL } from './slack.js';
 
 /**
  * Claude Code sessions in Slack: one thread per session, in one channel.
@@ -761,9 +761,7 @@ export function startBridge({ info = () => null, usage = () => '', here = 'this 
     const out = [];
     for (const f of ev.files ?? []) {
       if (f.size > 20e6) { out.push({ name: f.name, skipped: 'over 20 MB' }); continue; }
-      const res = await fetch(f.url_private_download ?? f.url_private, { headers: { authorization: `Bearer ${cfg.botToken}` } });
-      if (!res.ok) { out.push({ name: f.name, skipped: `Slack said ${res.status}` }); continue; }
-      out.push({ name: f.name, data: Buffer.from(await res.arrayBuffer()).toString('base64') });
+      try { out.push({ name: f.name, data: (await download(cfg.botToken, f.url_private_download ?? f.url_private)).toString('base64') }); } catch (err) { out.push({ name: f.name, skipped: err.message }); }
     }
     return out;
   }
@@ -933,7 +931,7 @@ export function startBridge({ info = () => null, usage = () => '', here = 'this 
     });
     const quiet = [...machines.values()].filter((m) => m.id && !m.online).map((m) => `_${escape(m.name)}: ${
       m.old ? 'its tracker is too old to be driven from here - update it there: `git pull` in its claude-tracker, then `claude-tracker service install`'
-        : m.refused ? 'driving its sessions from Slack is off there (`claude-tracker slack on` there allows it)' : 'not connected'}_`);
+        : m.refused ? 'driving its sessions from here is off there (`claude-tracker sync drive ${here} on`, and `claude-tracker slack on`, there allow it)' : 'not connected'}_`);
     return [...lines, ...quiet].join('\n');
   }
 

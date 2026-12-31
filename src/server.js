@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,13 +23,16 @@ import { startBridge, bridgeStatus, readConfig as slackConfig } from './bridge.j
 import { startDirector, directorKey, ownerKey } from './director.js';
 import { startFallback } from './fallback.js';
 import { boardInTurn } from './board.js';
-import { machine, remoteMachines } from './replica.js';
+import { machine, mayDrive, remoteMachines } from './replica.js';
+import { checkDrives, peerOp } from './drive.js';
+import { prove } from './proof.js';
 import { useLinks, onPanel, panelOf, ask, onBoxControl } from './fleet.js';
 import { checkLending, setLending } from './lending.js';
 import { setPlanPrice } from './plans.js';
 import { cleaning, previewCleanup, runCleanup, onCleanupChange } from './cleanup.js';
 import { isTracker } from './names.js';
 import { startUpdates } from './update.js';
+import { hostAllowed, isLoopback } from './hosts.js';
 
 const WEB_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web');
 
@@ -39,6 +43,13 @@ const MIME = {
   '.svg': 'image/svg+xml',
   '.json': 'application/json; charset=utf-8',
 };
+
+/** The page runs its own script and no other, whatever text gets into it. */
+const POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+/** What a write has to carry: made at each start, and given to the page. The page of a proxy's name gets none: it only reads. */
+const TOKEN = crypto.randomBytes(32).toString('hex');
+const same = (a, b) => { const [x, y] = [a, b].map((v) => Buffer.from(String(v ?? ''))); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
 const clients = new Set();
 
@@ -102,8 +113,10 @@ function serveStatic(req, res, urlPath) {
     res.writeHead(200, {
       'content-type': MIME[path.extname(full)] ?? 'application/octet-stream',
       'cache-control': 'no-cache',
+      'content-security-policy': POLICY,
+      'x-content-type-options': 'nosniff',
     });
-    res.end(buf);
+    res.end(rel === 'index.html' && isLoopback(req.headers.host) ? buf.toString().replace('name="tracker-token" content=""', `name="tracker-token" content="${TOKEN}"`) : buf);
   });
 }
 
@@ -155,14 +168,17 @@ function handleApi(req, res, url) {
  * make a browser send a request here, so a write must come from this
  * dashboard: the Host must be this loopback address (no DNS rebinding), any
  * Origin must be the same, and the body must be JSON, which no plain form or
- * cross-site fetch can send without asking first.
+ * cross-site fetch can send without asking first. And it must carry what this
+ * start gave its page, or the owner's key: anything else running here can
+ * reach this port too.
  */
 async function handleWrite(req, res, url) {
-  const host = String(req.headers.host ?? '');
-  const local = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(host);
-  const origin = req.headers.origin;
-  if (!local || (origin && origin !== `http://${host}`) || !/^application\/json\b/i.test(String(req.headers['content-type'] ?? ''))) {
+  const { host, origin } = req.headers;
+  if (!isLoopback(host) || (origin && origin !== `http://${host}`) || !/^application\/json\b/i.test(String(req.headers['content-type'] ?? ''))) {
     return sendJson(res, { error: 'writes come from the dashboard itself' }, 403);
+  }
+  if (!same(req.headers['x-tracker-token'], TOKEN) && !same(req.headers.authorization, `Bearer ${ownerKey()}`)) {
+    return sendJson(res, { error: 'reload this page: the tracker has started again since', stale: true }, 403);
   }
   let body = '';
   for await (const chunk of req) {
@@ -277,7 +293,10 @@ export async function serve({ port = 4785, open = false, refresh, fastRefresh, a
   // Bring the database current before accepting requests.
   await serial(() => refresh({ quiet: true, reattribute: 'all' }));
 
+  let advert = null;
   const server = http.createServer((req, res) => {
+    // Before anything is read: see hosts.js.
+    if (!hostAllowed(req.headers.host)) return sendJson(res, { error: 'this tracker does not answer to that name: claude-tracker hosts add <name>, for a proxy of yours' }, 403);
     let url;
     try { url = new URL(req.url, `http://${req.headers.host ?? 'localhost'}`); }
     catch { res.writeHead(400).end('Bad request'); return; }
@@ -285,6 +304,12 @@ export async function serve({ port = 4785, open = false, refresh, fastRefresh, a
     // A failing query must surface as a 500, never take the server down with it.
     try {
       if (url.pathname === '/events') return handleEvents(req, res);
+      // Asked before a key is sent here: only this tracker knows what it wrote in server.json.
+      if (url.pathname === '/api/proof') {
+        const nonce = url.searchParams.get('nonce') ?? '';
+        if (!advert || !/^[0-9a-f]{64}$/.test(nonce)) return sendJson(res, { error: 'a nonce of 64 hex digits' }, 400);
+        return sendJson(res, { proof: prove(advert.token, port, nonce) });
+      }
       // The director's hands: its own checks - a key, and never from a web page.
       if (url.pathname === '/api/director' || url.pathname.startsWith('/api/director/')) {
         if (!drive) return sendJson(res, { error: 'not running here' }, 404);
@@ -398,7 +423,6 @@ export async function serve({ port = 4785, open = false, refresh, fastRefresh, a
 
   // Syncing with other machines belongs to whichever process serves the port -
   // the one `sync serve` finds. Rows that arrive are settled a second at a time.
-  let advert = null;
   let control = null, drive = null;
   if (web) {
     advert = advertise(port);
@@ -428,7 +452,10 @@ export async function serve({ port = 4785, open = false, refresh, fastRefresh, a
       broadcast('storage', { at: Date.now() });
       for (const l of sync?.links() ?? []) l.nudgePanel?.();
     });
-    server.on('upgrade', (req, socket, head) => sync.accept(req, socket, head, advert.token));
+    server.on('upgrade', (req, socket, head) => {
+      if (!hostAllowed(req.headers.host)) return socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      return sync.accept(req, socket, head, advert.token);
+    });
   }
 
   // Driving sessions from Slack, also this process's: the bridge, where Slack
@@ -577,6 +604,8 @@ function startDriving({ sync, log }) {
   let panes = null;
   let acting = 0;                // what is being typed into sessions just now
   const watchers = new Set();    // links whose machine's bridge follows the sessions here
+  const refusedTo = new Set();   // links whose machine asked to follow them, and may not
+  const started = new Map();     // panes a synced machine had started here -> { socket, provider }
   const hubs = new Set();        // links to machines with Slack set up themselves
   const asked = new Map();       // request id -> { resolve, reject, timer }
   let nextId = 1;
@@ -694,6 +723,39 @@ function startDriving({ sync, log }) {
     link.done.then(() => bridge.machineDown(peer.id));
   }
 
+  /** Whether a machine's Slack may follow and drive the sessions here: `slack off` here says none does. */
+  const follows = (link) => mayDrive(link.peer.id) && !slackConfig()?.disabled;
+
+  function watch(link) {
+    if (!follows(link)) {
+      watchers.delete(link);
+      refusedTo.add(link);
+      link.send({ t: 'ctl', k: 'refused' });
+      return;
+    }
+    refusedTo.delete(link);
+    watchers.add(link);
+    want();
+    // Before its first look, the list comes with that look.
+    if (panes.sessions()) link.send({ t: 'ctl', k: 'sessions', list: panes.sessions() });
+  }
+
+  /** What a synced machine asks to have done here, for its owner's console or from its Slack. */
+  async function askedBy(peer, op) {
+    if (op?.op === 'console') {
+      // Its sessions claiming a task made here drives nothing.
+      if (!(op.ask === 'board' && op.who?.kind === 'session')) checkDrives(peer.id);
+      return director.console(op, peer);
+    }
+    checkDrives(peer.id);
+    if (slackConfig()?.disabled) throw new Error(`Slack is off on ${machine().name}: \`claude-tracker slack on\` there allows it`);
+    const asking = peerOp(op, started);
+    if (!panes) throw new Error('not following the sessions here');
+    const r = await panes.act(asking);
+    if (asking.op === 'launch') started.set(r.pane, { socket: r.socket, provider: r.provider });
+    return r;
+  }
+
   async function control(link, msg) {
     link.heardCtl = true;
     const peer = link.peer;
@@ -701,15 +763,10 @@ function startDriving({ sync, log }) {
       case 'watch':
         // Both have Slack: each carries its own sessions, and passes on what is the other's.
         if (bridge.active) { link.send({ t: 'ctl', k: 'hub' }); hubs.add(link); link.done.then(() => hubs.delete(link)); return; }
-        // `claude-tracker slack off` here says no machine drives the sessions here.
-        if (slackConfig()?.disabled) { link.send({ t: 'ctl', k: 'refused' }); return; }
-        watchers.add(link);
-        link.done.then(() => { watchers.delete(link); want(); });
-        want();
-        // Before its first look, the list comes with that look.
-        if (panes.sessions()) link.send({ t: 'ctl', k: 'sessions', list: panes.sessions() });
+        link.done.then(() => { watchers.delete(link); refusedTo.delete(link); want(); });
+        watch(link);
         return;
-      case 'unwatch': watchers.delete(link); want(); return;
+      case 'unwatch': watchers.delete(link); refusedTo.delete(link); want(); return;
       case 'hub': hubs.add(link); link.done.then(() => hubs.delete(link)); return;
       case 'refused': bridge.machine(peer.id, peer.name, remoteAct(link)); bridge.machineDown(peer.id, { refused: true }); return;
       case 'sessions':
@@ -717,17 +774,10 @@ function startDriving({ sync, log }) {
         bridge.sessions(peer.id, Array.isArray(msg.list) ? msg.list : []);
         return;
       case 'items': if (typeof msg.id === 'string' && Array.isArray(msg.items)) bridge.items(peer.id, msg.id, msg.items); return;
-      case 'event': bridge.foreign(msg.type, msg.payload); return;
+      case 'event': if (mayDrive(peer.id)) bridge.foreign(msg.type, msg.payload); return;
       case 'do': {
         let reply;
-        try {
-          // For the owner at their console on the other machine: answered by the director here, as for the owner's key.
-          if (msg.op?.op === 'console') reply = { ok: true, r: await director.console(msg.op) };
-          else {
-            if (!panes) throw new Error('not following the sessions here');
-            reply = { ok: true, r: await panes.act(msg.op ?? {}) };
-          }
-        } catch (err) { reply = { ok: false, error: err.message, ...(Number.isInteger(err.status) ? { status: err.status } : {}) }; }
+        try { reply = { ok: true, r: await askedBy(peer, msg.op) }; } catch (err) { reply = { ok: false, error: err.message, ...(Number.isInteger(err.status) ? { status: err.status } : {}) }; }
         link.send({ t: 'ctl', k: 'done', id: msg.id, ...reply });
         return;
       }
@@ -747,6 +797,9 @@ function startDriving({ sync, log }) {
   // Slack set up, or taken down, from another process: follow along.
   let was = false;
   const timer = setInterval(() => {
+    // What the owner lets a machine do can change under it.
+    for (const l of [...watchers]) if (!follows(l)) watch(l);
+    for (const l of [...refusedTo]) if (follows(l)) watch(l);
     want();
     if (bridge.active === was) return;
     was = bridge.active;

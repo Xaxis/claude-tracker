@@ -41,7 +41,7 @@ const started = [];
 function box(name, port) {
   const home = path.join(root, name), data = path.join(home, 'data'), prof = path.join(home, '.claude');
   for (const d of ['projects', 'sessions']) fs.mkdirSync(path.join(prof, d), { recursive: true });
-  const env = { ...env0, HOME: home, CLAUDE_TRACKER_DIR: data, CLAUDE_TRACKER_NOTIFY: '0', CLAUDE_TRACKER_SSH: fakeSsh,
+  const env = { ...env0, HOME: home, CLAUDE_TRACKER_DIR: data, CLAUDE_TRACKER_NOTIFY: '0', SYNC_OWNER_ASKED: '1', CLAUDE_TRACKER_SSH: fakeSsh,
     BOX_GPU_DIR: path.join(home, 'gpu'), BOX_HEAVY_DIR: path.join(home, 'heavy'), BOX_GPU_STATE: path.join(home, 'gs'), BOX_PRIORITY_FILE: path.join(home, 'p.json') };
   const folder = (project) => { const d = path.join(home, 'work', project); if (!fs.existsSync(d)) { fs.mkdirSync(d, { recursive: true }); execFileSync('git', ['init', '-q', d]); execFileSync('git', ['-C', d, '-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'one']); } return d; };
   const host = (id, who, cmd, project, stdio) => spawn(process.execPath, [HOST, path.join(prof, 'sessions'), id, who, ...cmd], { cwd: folder(project), env, stdio });
@@ -99,6 +99,8 @@ test('it is off until the owner turns it on, and no session can', { timeout: 120
   assert.equal((await a.api('GET', '', null, 'board')).status, 401, 'its key opens only what a session does');
   assert.equal((await a.api('POST', '/tasks', {}, 'owner', { origin: `http://127.0.0.1:${a.port}` })).status, 403, 'never a web page');
   assert.equal(b.cli('sync', 'add', 'one.example', '--command', `CLAUDE_TRACKER_DIR='${a.data}' '${process.execPath}' '${CLI}' sync serve`, '--port', String(b.port)).status, 0);
+  // Each may drive the other, as their owner has it.
+  for (const [m, o] of [[a, b], [b, a]]) await until(`${m.name} to let ${o.name} drive it`, () => m.cli('sync', 'drive', o.name, 'on').status === 0);
   const other = await a.session('eve-1', 'eve', 'other');
   await other.no('tasks', {}, /the board is off for other/);
   await other.end();
@@ -170,6 +172,24 @@ test('a message waits until it has been shown, once, and says it approves nothin
   await until('bob under his new id', async () => (await ann.ok('people')).sessions.some((p) => p.session === 'cleared-bob-1'));
   await ann.ok('say', { to: 'cleared-bob-1', text: 'after a clear' });
   assert.match((await bob.call('inbox')).text, /after a clear/);
+});
+
+test('what comes from another machine as the owner\'s is said to be from there, and here it is the owner\'s alone', { timeout: 60_000 }, async () => {
+  assert.equal((await a.api('POST', '/say', { to: 'ann-1', text: 'said here' })).status, 200);
+  assert.match((await ann.call('inbox')).text, /From the owner, 20[\s\S]*said here/);
+  assert.equal((await a.api('POST', '/say', { to: 'cat-1', text: 'said there' })).status, 200);
+  const got = await until('it to cross', async () => { const { text } = await cat.call('inbox'); return /said there/.test(text) && text; });
+  assert.match(got, /From the owner, as one says, 20[\s\S]*said there/);
+  const theirs = async (m, text) => (await m.api('GET', '?limit=500')).body.entries.find((e) => e.text === text).by;
+  assert.deepEqual([(await theirs(a, 'said there')).kind, (await theirs(a, 'said there')).via], ['owner', undefined]);
+  assert.deepEqual([(await theirs(b, 'said there')).kind, (await theirs(b, 'said there')).via?.name], ['owner', 'one'], 'it stays the owner\'s for Overlook, with who says so');
+  // Settled there, the machine asking is the one it says it was, not the one it was settled on.
+  const made = (await b.api('POST', '/add', { project: 'app', title: 'b\'s plan', ref: 'plan:b' })).body;
+  await until('it to be on both', async () => (await a.api('POST', '/task', { task: made.id })).status === 200);
+  const done = await a.api('POST', '/finish', { task: made.id, outcome: 'dropped' });
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  const end = (await b.api('POST', '/task', { task: made.id })).body.entries.at(-1);
+  assert.deepEqual([end.kind, end.by.kind, end.by.via?.name, end.by.machine], ['dropped', 'owner', 'one', end.by.via?.id]);
 });
 
 test('the owner says who may message whom, across projects too', { timeout: 60_000 }, async () => {

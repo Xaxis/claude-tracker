@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync, spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 
 /*
  * The tracker updating itself, for real: a checkout cloned from an origin of
@@ -24,6 +25,7 @@ const env = { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, CL
 delete env.CLAUDE_CONFIG_DIR;
 Object.assign(process.env, { HOME: home, CLAUDE_TRACKER_DIR: data, GIT_CONFIG_GLOBAL: '/dev/null' });
 const { lookAt, updateCore, updateState, updateNote, updatesOn, setUpdates } = await import('../src/update.js');
+const { accepted, placeOf, publicHalf, sign } = await import('../src/release.js');
 
 const git = (dir, ...a) => execFileSync('git', ['-C', dir, '-c', 'user.name=T', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 /** An origin, the clone changes are pushed to it from, and a machine's own clone of it. */
@@ -74,6 +76,89 @@ test('a checkout moves only when it is behind, clean, on main, and nobody works 
   assert.deepEqual(await look(p), { unreachable: true });
 });
 
+/* --- signed releases: the keys are made here, and are no one's --- */
+
+const pair = () => { const { privateKey } = crypto.generateKeyPairSync('ed25519'); return { privateKey, half: publicHalf(privateKey) }; };
+const tagged = (p, name, text, commit) => { git(p.dev, 'tag', '-f', '-a', '--cleanup=verbatim', '-m', text, name, commit); git(p.dev, 'push', '-qf', 'origin', `refs/tags/${name}`); };
+
+test('with a key, only what the owner signed is taken, and never backwards', async () => {
+  const [a, b, stranger] = [pair(), pair(), pair()];
+  const p = project('claude-tracker', () => {});
+  const look = (more = {}) => lookAt(p.dir, ['claude-tracker'], { release: { ...accepted(JSON.stringify({ origins: [p.origin], keys: [a.half] })), ...more } });
+  const two = p.push({ 'note.txt': 'two' });
+  let r = await look();
+  assert.deepEqual([r.to, r.behind, r.unsigned, r.stuck], [undefined, 1, true, false]);
+  assert.match(r.why, /not in a signed release/);
+  tagged(p, 'release/1', sign(1, two, stranger.privateKey), two);
+  r = await look();
+  assert.deepEqual([r.to, r.unsigned, r.stuck], [undefined, true, true]);
+  assert.match(r.why, /release 1 is not signed by a key this version takes/);
+  // A right signature, of another commit or another number, says nothing of this one.
+  tagged(p, 'release/1', sign(1, p.first, a.privateKey), two);
+  assert.equal((await look()).to, undefined);
+  tagged(p, 'release/1', sign(2, two, a.privateKey).replace('release 2', 'release 1'), two);
+  assert.equal((await look()).to, undefined);
+
+  tagged(p, 'release/1', sign(1, two, a.privateKey), two);
+  const three = p.push({ 'note.txt': 'three' });
+  assert.deepEqual(await look(), { behind: 2, from: p.first, to: two, release: 1 }, 'what is signed, not what is newest');
+  assert.match((await look({ last: 1 })).why, /release 1 is not newer than/, 'a number already had');
+  assert.match((await look({ origins: ['github.com/someone/claude-tracker'] })).why, /another repository/);
+  assert.match((await look({ broken: true, keys: [] })).why, /release-keys\.json cannot be read/);
+  git(p.dir, 'merge', '-q', '--ff-only', two);
+
+  // The next key is brought in by a release signed with the one it follows; those yet to take that one go through it.
+  tagged(p, 'release/2', sign(2, three, a.privateKey), three);
+  const four = p.push({ 'note.txt': 'four' });
+  tagged(p, 'release/3', sign(3, four, b.privateKey), four);
+  assert.equal((await look()).to, three);
+  git(p.dir, 'merge', '-q', '--ff-only', three);
+  assert.equal((await look()).to, undefined);
+  assert.equal((await look({ keys: accepted(JSON.stringify({ origins: [], keys: [a.half, b.half] })).keys })).to, four);
+  // Main put back to an older commit: nothing to go to.
+  git(p.dev, 'push', '-qf', 'origin', `${two}:main`);
+  assert.equal((await look()).to, undefined);
+  assert.throws(() => accepted(JSON.stringify({ origins: [], keys: [a.half, b.half, stranger.half] })), /at most 2/);
+  assert.throws(() => accepted(JSON.stringify({ origins: [], keys: ['bm90IGEga2V5'] })));
+});
+
+test('an origin is compared whole, however it is written', () => {
+  for (const u of ['git@github.com:Xaxis/claude-tracker.git', 'https://github.com/xaxis/claude-tracker', 'https://t@github.com/Xaxis/claude-tracker.git/', 'ssh://git@github.com/Xaxis/claude-tracker.git', 'ssh://git@github.com:22/Xaxis/claude-tracker']) assert.equal(placeOf(u), 'github.com/xaxis/claude-tracker', u);
+  for (const u of ['git@github.com:other/claude-tracker.git', 'https://github.com.evil.example/Xaxis/claude-tracker', 'https://evil.example/github.com/Xaxis/claude-tracker', 'http://github.com/Xaxis/claude-tracker', 'git://github.com/Xaxis/claude-tracker']) assert.notEqual(placeOf(u), 'github.com/xaxis/claude-tracker', u);
+  const here = JSON.parse(fs.readFileSync(path.join(REPO, 'release-keys.json'), 'utf8'));
+  assert.ok(here.origins.map(placeOf).includes('github.com/xaxis/claude-tracker'));
+});
+
+test('scripts/release signs what is on main, with a key kept elsewhere that machines take', () => {
+  const p = project('claude-tracker', (d) => { for (const f of ['scripts/release', 'src/release.js', 'package.json']) { fs.mkdirSync(path.dirname(path.join(d, f)), { recursive: true }); fs.copyFileSync(path.join(REPO, f), path.join(d, f)); } });
+  const keys = path.join(root, 'keys'); fs.mkdirSync(keys);
+  const key = path.join(keys, 'k.pem'), next = path.join(keys, 'next.pem');
+  const run = (...a) => { const r = spawnSync(process.execPath, [path.join(p.dev, 'scripts', 'release'), ...a], { env: { ...env, RELEASE_PASSPHRASE: 'not a real one', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.com' }, encoding: 'utf8' }); return { ok: r.status === 0, said: r.stdout + r.stderr }; };
+  const no = (why, ...a) => { const r = run(...a); assert.equal(r.ok, false, r.said); assert.match(r.said, why); };
+  no(/outside this repository/, 'keygen', path.join(p.dev, 'k.pem'));
+  assert.ok(run('keygen', key).ok);
+  const half = run('keygen', next).said.trim().split('\n').at(-1);
+  assert.equal(fs.statSync(key).mode & 0o777, 0o600);
+  assert.match(fs.readFileSync(key, 'utf8'), /ENCRYPTED/);
+  no(/EEXIST/, 'keygen', key);
+  const first = publicHalf(crypto.createPrivateKey({ key: fs.readFileSync(key), passphrase: 'not a real one' }));
+  const list = (...k) => ({ 'release-keys.json': JSON.stringify({ origins: [p.origin], keys: k }) });
+  p.push(list());
+  no(/do not take this key/, '--key', key);
+  const one = p.push(list(first));
+  fs.chmodSync(key, 0o644); no(/others can read/, '--key', key); fs.chmodSync(key, 0o600);
+  fs.writeFileSync(path.join(p.dev, 'x'), ''); no(/not committed/, '--key', key); fs.rmSync(path.join(p.dev, 'x'));
+  assert.match(run('--key', key).said, new RegExp(`release 1: ${one.slice(0, 7)}`));
+  no(/is release 1 already/, '--key', key);
+  git(p.dev, 'commit', '-q', '--allow-empty', '-m', 'not pushed'); no(/not on the origin's main/, '--key', key);
+  p.push(list(first, half));
+  no(/machines on release 1 do not take this key/, '--key', next);
+  assert.ok(run('--key', key).ok);
+  p.push(list(half));
+  assert.match(run('--key', next).said, /release 3/);
+  assert.equal(git(p.origin, 'tag', '-l'), 'release/1\nrelease/2\nrelease/3');
+});
+
 test('claude-core is installed again when it moves, and goes back when its guard is broken', async () => {
   const guard = (body) => `import json,sys\nc=json.load(sys.stdin)["tool_input"]["command"]\n${body}\n`;
   const good = guard('sys.exit(2 if c == "git stash" else 0)');
@@ -119,7 +204,7 @@ test.after(async () => {
 });
 
 test('the running tracker takes a new version, goes back from one that does not work, and takes the next', { timeout: 240_000 }, async () => {
-  const files = execFileSync('git', ['-C', REPO, 'ls-files', '-co', '--exclude-standard', 'bin', 'src', 'web', 'package.json'], { encoding: 'utf8' }).trim().split('\n').filter((f) => fs.existsSync(path.join(REPO, f)));
+  const files = execFileSync('git', ['-C', REPO, 'ls-files', '-co', '--exclude-standard', 'bin', 'src', 'web', 'scripts', 'package.json', 'release-keys.json'], { encoding: 'utf8' }).trim().split('\n').filter((f) => fs.existsSync(path.join(REPO, f)));
   const p = project('claude-tracker', (d) => { for (const f of files) { fs.mkdirSync(path.dirname(path.join(d, f)), { recursive: true }); fs.copyFileSync(path.join(REPO, f), path.join(d, f)); } });
   const service = () => {
     if (stopped) return;
@@ -167,6 +252,24 @@ test('the running tracker takes a new version, goes back from one that does not 
   assert.equal((await ended(good)).last.ok, true);
   assert.equal(p.head(), good);
   assert.equal(updateState().tracker.why, null);
+
+  // The crossing: a version with a key is reached as any was, unsigned. From there only a signed one is.
+  const { privateKey, half } = pair();
+  const keyed = p.push({ 'release-keys.json': JSON.stringify({ origins: [p.origin], keys: [half] }) });
+  assert.equal((await ended(keyed)).last.ok, true);
+  const five = p.push({ 'note.txt': 'five' });
+  await until('it to say the next is not signed', () => updateState().tracker?.unsigned && updateState().tracker.behind === 1);
+  assert.equal(p.head(), keyed);
+  tagged(p, 'release/1', sign(1, five, pair().privateKey), five);
+  await until('it to say who signed that is not known', () => updateState().tracker?.stuck);
+  assert.equal(p.head(), keyed);
+  assert.match(execFileSync(process.execPath, [path.join(p.dir, 'bin', 'cli.js'), 'update'], { env, encoding: 'utf8' }), /not updated: release 1 is not signed by a key this version takes/);
+  assert.ok((await (await fetch(`http://127.0.0.1:${port}/api/overview`)).json()).sync.notes.some((x) => /release 1 is not signed/.test(x)), 'the dashboard says so');
+  tagged(p, 'release/1', sign(1, five, privateKey), five);
+  p.push({ 'note.txt': 'six' });
+  assert.equal((await ended(five)).last.ok, true);
+  assert.equal(p.head(), five);
+  assert.equal(updateState().tracker.release, 1);
 });
 
 test('whether another machine updates itself is kept with what it reports, or the owner would be told to do it by hand', async () => {

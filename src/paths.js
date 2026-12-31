@@ -133,9 +133,24 @@ export const DATA_DIR = process.env.CLAUDE_TRACKER_DIR
 
 export const DB_PATH = path.join(DATA_DIR, 'tracker.db');
 
+/** Someone else's folder cannot be changed, and is left as it is. */
+function only(p, mode) {
+  try { if ((fs.statSync(p).mode & 0o077) !== 0) fs.chmodSync(p, mode); } catch { /* not there, or not ours */ }
+}
+
+/** Made for this user alone, and made so where an older version left it open to others. */
 export function ensureDataDir() {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+  only(DATA_DIR, 0o700);
   return DATA_DIR;
+}
+
+/** A database only this user can read: SQLite gives the files beside it the mode of the database itself. */
+export function privateDb(file) {
+  // Only one not there yet: closing a file SQLite has open would drop its locks.
+  try { fs.closeSync(fs.openSync(file, 'ax', 0o600)); } catch { /* there already, or opening it says why */ }
+  for (const f of [file, `${file}-wal`, `${file}-shm`]) only(f, 0o600);
+  return file;
 }
 
 /**

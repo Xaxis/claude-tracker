@@ -73,8 +73,20 @@ function severity(pct, blocked) {
 /* --- tooltip -------------------------------------------------------------- */
 
 const tip = $('#tooltip');
-function showTip(html, x, y) {
-  tip.innerHTML = html;
+/** A title over rows of [label, value, { color, gap }]. Built, never parsed: what it says comes from transcripts and other machines. */
+function showTip(title, rows, x, y) {
+  tip.replaceChildren(el('div', 'tooltip-title', title), ...rows.map(([label, value, { color = null, gap = false } = {}]) => {
+    const row = el('div', 'tooltip-row'), name = el('span');
+    if (gap) row.style.marginTop = '4px';
+    if (color) {
+      const dot = el('span', 'dot');
+      dot.style.background = color;
+      name.append(dot, ' ');
+    }
+    name.append(label);
+    row.append(name, el('span', null, value));
+    return row;
+  }));
   tip.classList.add('show');
   tip.setAttribute('aria-hidden', 'false');
   const r = tip.getBoundingClientRect();
@@ -320,10 +332,7 @@ function editPlanPrice(a, button) {
     if (save) {
       const v = input.value.trim();
       try {
-        const r = await fetch('/api/plan-price', { method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ account: a.accountUuid, usd: v === '' ? null : Number(v) }) });
-        const j = await r.json();
-        if (!r.ok) throw new Error(j.error ?? r.statusText);
+        await postJson('/api/plan-price', { account: a.accountUuid, usd: v === '' ? null : Number(v) });
       } catch (err) { alert(`The price was not saved: ${err.message}`); }
       loadFast().catch(() => {});
       loadSlow().catch(() => {});
@@ -506,18 +515,15 @@ function renderDaily(rows) {
     // Invisible full-height hit target: easier to hover than a thin segment.
     const hit = svgEl('rect', {
       x: pad.left + i * band, y: pad.top, width: band, height: plotH,
-      fill: 'transparent', style: 'cursor:crosshair',
+      class: 'hit',
     });
     hit.addEventListener('mousemove', (ev) => {
-      const lines = stack.slice().reverse().map((n) =>
-        `<div class="tooltip-row"><span><span class="dot" style="background:${colorOf(n)}"></span> ${n}</span><span>${money(s.parts[n])}</span></div>`).join('');
-      showTip(
-        `<div class="tooltip-title">${dayOf(new Date(s.day + 'T00:00:00'))}</div>${lines}` +
-        `<div class="tooltip-row" style="margin-top:4px"><span>At API prices</span><span>${money(s.total)}</span></div>` +
-        (s.paid ? `<div class="tooltip-row"><span>Subscriptions</span><span>${money(s.paid)}</span></div>` : '') +
-        `<div class="tooltip-row"><span>Calls</span><span>${compact(s.events)}</span></div>`,
-        ev.clientX, ev.clientY,
-      );
+      showTip(dayOf(new Date(s.day + 'T00:00:00')), [
+        ...stack.slice().reverse().map((n) => [n, money(s.parts[n]), { color: colorOf(n) }]),
+        ['At API prices', money(s.total), { gap: true }],
+        ...(s.paid ? [['Subscriptions', money(s.paid)]] : []),
+        ['Calls', compact(s.events)],
+      ], ev.clientX, ev.clientY);
     });
     hit.addEventListener('mouseleave', hideTip);
     svg.append(hit);
@@ -630,13 +636,8 @@ function renderWindows(rows) {
     const sev = severity(pct, false);
     const fill = sev.key === 'accent' ? cssVar('--series-1') : cssVar(`--${sev.key}`);
     const rect = svgEl('rect', { x, y, width: barW, height: h, fill, rx: Math.min(4, h / 2) });
-    rect.addEventListener('mousemove', (ev) => showTip(
-      `<div class="tooltip-title">${dayOf(w.start)} ${timeOf(w.start)}</div>` +
-      `<div class="tooltip-row"><span>Used</span><span>${Math.round(w.percent)}%</span></div>` +
-      `<div class="tooltip-row"><span>Spend</span><span>${money(w.cost)}</span></div>` +
-      `<div class="tooltip-row"><span>Calls</span><span>${compact(w.events)}</span></div>`,
-      ev.clientX, ev.clientY,
-    ));
+    rect.addEventListener('mousemove', (ev) => showTip(`${dayOf(w.start)} ${timeOf(w.start)}`,
+      [['Used', `${Math.round(w.percent)}%`], ['Spend', money(w.cost)], ['Calls', compact(w.events)]], ev.clientX, ev.clientY));
     rect.addEventListener('mouseleave', hideTip);
     svg.append(rect);
   });
@@ -690,8 +691,10 @@ function syncNote(sync) {
   const parts = sync.machines.map((m) => (m.online
     ? `${m.name} (live)`
     : `${m.name} (last heard ${m.lastSeen ? duration(Date.now() - m.lastSeen) + ' ago' : 'never'})`));
+  const drivers = sync.machines.filter((m) => m.drives).map((m) => m.name);
   const failing = sync.peers.filter((p) => p.status === 'error' && p.error).map((p) => `${p.target}: ${p.error}`);
   return `${sync.name} synced over ssh with ${parts.join(', ') || 'no machine yet'}.` +
+    (sync.machines.length ? ` ${drivers.length ? `${drivers.join(', ')} may drive this machine` : 'None may drive this machine'} (claude-tracker sync drive).` : '') +
     (failing.length && !sync.machines.some((m) => m.online) ? ` ${failing.join('; ')}` : '');
 }
 
@@ -913,9 +916,6 @@ function boxRow(mark, job, detail, doing) {
 
 /* --- this machine ---------------------------------------------------------- */
 
-/** Names come from folders and command lines: never markup. */
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-
 /** Bytes as 812 MB, 4.7 GB, 1.8 TB. */
 function gb(n) {
   if (n == null) return '—';
@@ -1015,9 +1015,16 @@ function remoteNote(v) {
   return v.remote.online ? ` · as ${v.remote.name} reports it` : ` · ${v.remote.name} last reported ${duration(Date.now() - v.remote.at)} ago`;
 }
 
-async function postJson(url, body) {
-  const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+/** A write, with what the tracker gave this page. One left open while the tracker started again asks for the new one, once. */
+async function postJson(url, body, again = true) {
+  const given = $('meta[name=tracker-token]');
+  const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-tracker-token': given.content }, body: JSON.stringify(body) });
   const data = await r.json().catch(() => ({}));
+  if (data.stale && again) {
+    const page = new DOMParser().parseFromString(await (await fetch('/', { cache: 'no-store' })).text(), 'text/html');
+    given.content = page.querySelector('meta[name=tracker-token]')?.content ?? '';
+    return postJson(url, body, false);
+  }
   if (!r.ok) throw new Error(data.error ?? `${url} → ${r.status}`);
   return data;
 }
@@ -1123,11 +1130,11 @@ function renderCoresNow(v, top, colorOf) {
     const seg = el('span');
     seg.style.width = `${(p.cores / total) * 100}%`;
     seg.style.background = p.color;
-    seg.addEventListener('mousemove', (ev) => showTip(
-      `<div class="tooltip-title">${esc(p.name)}</div>` +
-      `<div class="tooltip-row"><span>Cores</span><span>${coresOf(p.cores)} of ${v.cpu.cores}</span></div>` +
-      `<div class="tooltip-row"><span>Share of the machine</span><span>${Math.round((p.cores / v.cpu.cores) * 100)}%</span></div>` +
-      `<div class="tooltip-row"><span>Memory</span><span>${gb(p.mem)}</span></div>`, ev.clientX, ev.clientY));
+    seg.addEventListener('mousemove', (ev) => showTip(p.name, [
+      ['Cores', `${coresOf(p.cores)} of ${v.cpu.cores}`],
+      ['Share of the machine', `${Math.round((p.cores / v.cpu.cores) * 100)}%`],
+      ['Memory', gb(p.mem)],
+    ], ev.clientX, ev.clientY));
     seg.addEventListener('mouseleave', hideTip);
     bar.append(seg);
   }
@@ -1197,14 +1204,12 @@ function renderCoresHour(v, top, colorOf) {
         rx: isTop ? Math.min(3, drawH / 2) : 0 }));
       cursor -= h;
     });
-    const hit = svgEl('rect', { x: pad.left + i * band, y: pad.top, width: band, height: plotH, fill: 'transparent', style: 'cursor:crosshair' });
-    hit.addEventListener('mousemove', (ev) => {
-      const lines = stack.slice().reverse().map((n) =>
-        `<div class="tooltip-row"><span><span class="dot" style="background:${colorOf(n === 'Everything else' ? null : n)}"></span> ${esc(n)}</span><span>${coresOf(c.parts[n])}</span></div>`).join('');
-      showTip(`<div class="tooltip-title">${timeOf(c.t)}</div>${lines}` +
-        `<div class="tooltip-row" style="margin-top:4px"><span>Busy</span><span>${coresOf(c.busy)} of ${v.cpu.cores}</span></div>` +
-        `<div class="tooltip-row"><span>Threads wanting a CPU</span><span>${Math.round(c.demand)}</span></div>`, ev.clientX, ev.clientY);
-    });
+    const hit = svgEl('rect', { x: pad.left + i * band, y: pad.top, width: band, height: plotH, class: 'hit' });
+    hit.addEventListener('mousemove', (ev) => showTip(timeOf(c.t), [
+      ...stack.slice().reverse().map((n) => [n, coresOf(c.parts[n]), { color: colorOf(n === 'Everything else' ? null : n) }]),
+      ['Busy', `${coresOf(c.busy)} of ${v.cpu.cores}`, { gap: true }],
+      ['Threads wanting a CPU', Math.round(c.demand)],
+    ], ev.clientX, ev.clientY));
     hit.addEventListener('mouseleave', hideTip);
     svg.append(hit);
   }
@@ -1798,10 +1803,7 @@ async function previewCleanup(c, button, onName) {
   button.textContent = 'Checking…';
   let p;
   try {
-    const r = await fetch('/api/cleanup', { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ id: c.id, step: 'preview', machine: machineState.on }) });
-    p = await r.json();
-    if (!r.ok) throw new Error(p.error ?? r.statusText);
+    p = await postJson('/api/cleanup', { id: c.id, step: 'preview', machine: machineState.on });
   } catch (err) {
     alert(`Could not check it: ${err.message}`);
     return;
@@ -1829,10 +1831,7 @@ async function previewCleanup(c, button, onName) {
   del.addEventListener('click', async () => {
     del.disabled = true;
     try {
-      const r = await fetch('/api/cleanup', { method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ id: c.id, step: 'run', machine: machineState.on }) });
-      const j = await r.json();
-      if (!r.ok) throw new Error(j.error ?? r.statusText);
+      await postJson('/api/cleanup', { id: c.id, step: 'run', machine: machineState.on });
       d.close();
       loadStorage();
     } catch (err) { del.disabled = false; alert(`It did not start: ${err.message}`); }

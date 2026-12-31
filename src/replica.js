@@ -6,6 +6,7 @@ import { db, tx, getMeta, setMeta } from './db.js';
 import { DATA_DIR } from './paths.js';
 import { costOf } from './pricing.js';
 import { agentCost } from './providers/pricing.js';
+import { line, lines, tidy } from './text.js';
 
 /**
  * Keeping the indexes of trackers on several machines in step.
@@ -237,7 +238,14 @@ function checked(tbl, col, type, v) {
     : type[0] === 'I' ? Number.isSafeInteger(v)
       : typeof v === 'number' && Number.isFinite(v);
   if (!ok) throw new Error(`${tbl}.${col} is not a valid ${type[0] === 'T' ? 'string' : 'number'}`);
-  return v;
+  return type[0] === 'T' ? (col === 'doc' ? docOf(v) : line(v)) : v;
+}
+
+/** A board entry's content: text a session will read and a terminal may print, in JSON, which hides an escape in it. */
+function docOf(v) {
+  let doc = null;
+  try { doc = JSON.parse(v); } catch { /* none */ }
+  return doc && typeof doc === 'object' ? JSON.stringify(tidy(doc, lines)) : '{}';
 }
 
 // When two machines disagree about a session or an account, the one that saw
@@ -369,10 +377,10 @@ const IMPORT = {
       .changes ? null : undefined;
   },
 
-  board_entries(r) {
-    return stmt(`INSERT INTO board_entries (id, at, seq, project, task, kind, by_kind, session, name, machine, to_session, to_name, ref, doc)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`).run(r.id, r.at, r.seq, r.project, r.task, r.kind, r.by_kind,
-      r.session, r.name, r.machine, r.to_session, r.to_name, r.ref, r.doc).changes ? null : undefined;
+  board_entries(r, from) {
+    return stmt(`INSERT INTO board_entries (id, at, seq, project, task, kind, by_kind, session, name, machine, to_session, to_name, ref, doc, via)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`).run(r.id, r.at, r.seq, r.project, r.task, r.kind, r.by_kind,
+      r.session, r.name, r.machine, r.to_session, r.to_name, r.ref, r.doc, from).changes ? null : undefined;
   },
 
   agent_accounts(r) {
@@ -409,7 +417,7 @@ export function importBatch(from, tbl, cols, rows, upTo) {
       const r = {};
       for (const [c, type] of want) r[c] = checked(tbl, c, type, at.has(c) ? raw[at.get(c)] : null);
       if ('config_dir' in r) r.config_dir = importDir(r.config_dir, from);
-      const t = IMPORT[tbl](r);
+      const t = IMPORT[tbl](r, from);
       if (t !== undefined) stored++;
       if (t != null) since = Math.min(since, t);
     }
@@ -419,6 +427,12 @@ export function importBatch(from, tbl, cols, rows, upTo) {
   });
   const reached = Number.isFinite(since) ? since : null;
   return { stored, since: reached, calls: tbl === 'events' ? reached : null };
+}
+
+/** One board entry a machine answered with, stored as its next batch would: inside the caller's transaction. */
+export function importEntry(from, row) {
+  const spec = Object.entries(TABLES.board_entries.cols);
+  IMPORT.board_entries(Object.fromEntries(spec.map(([c, type]) => [c, checked('board_entries', c, type, row?.[c])])), from);
 }
 
 /*
@@ -473,7 +487,7 @@ export function welcome({ id, name, epoch, ends }) {
   return out;
 }
 
-const clean = (v, max = 300) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, max) : null);
+const clean = (v, max = 300) => (typeof v === 'string' ? line(v).slice(0, max) : null);
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
 const arr = (v) => (Array.isArray(v) ? v : []);
@@ -572,7 +586,7 @@ export function saveState(id, state) {
     kept.build = b && clean(b.id, 40) && num(b.at) ? { id: clean(b.id, 40), at: num(b.at) } : { id: null, at: null };
   }
   // Whether it updates itself; none from a tracker of before that.
-  const up = obj(state?.update), of = (x) => (obj(x) ? { behind: num(x.behind), why: clean(x.why, 300), stuck: !!x.stuck,
+  const up = obj(state?.update), of = (x) => (obj(x) ? { behind: num(x.behind), why: clean(x.why, 300), stuck: !!x.stuck, ...(x.unsigned ? { unsigned: true } : {}),
     last: obj(x.last) ? { from: clean(x.last.from, 40), to: clean(x.last.to, 40), at: num(x.last.at), ok: !!x.last.ok, error: clean(x.last.error, 300) } : null } : null);
   if (up) kept.update = { on: !!up.on, tracker: of(up.tracker), core: of(up.core) };
   const now = Date.now();
@@ -589,12 +603,12 @@ const ONLINE_MS = 45_000;
 
 /** Every other machine this index has synced with, and what is running there now. */
 export function remoteMachines(now = Date.now()) {
-  return stmt('SELECT machine_id, name, last_seen, state, state_at FROM sync_machines ORDER BY name').all().map((r) => {
+  return stmt('SELECT machine_id, name, last_seen, state, state_at, drives FROM sync_machines ORDER BY name').all().map((r) => {
     let state = null;
     try { state = r.state ? JSON.parse(r.state) : null; } catch { /* unreadable: nothing running */ }
     const current = !!r.state_at && now - r.state_at < ONLINE_MS;
     return {
-      id: r.machine_id, name: r.name ?? r.machine_id, lastSeen: r.last_seen,
+      id: r.machine_id, name: r.name ?? r.machine_id, lastSeen: r.last_seen, drives: !!r.drives,
       online: !!r.last_seen && now - r.last_seen < ONLINE_MS,
       running: current ? state?.running ?? [] : [],
       otherAgents: current ? state?.otherAgents ?? [] : [],
@@ -608,11 +622,18 @@ export function remoteMachines(now = Date.now()) {
   });
 }
 
+/** Whether the owner lets it drive this machine (drive.js). */
+export const mayDrive = (id) => !!stmt('SELECT drives FROM sync_machines WHERE machine_id = ?').get(id)?.drives;
+export const setDrives = (id, on) => { stmt('UPDATE sync_machines SET drives = ? WHERE machine_id = ?').run(on ? 1 : 0, id); };
+
+/** What a synced machine is called. */
+export const machineCalled = (id) => stmt('SELECT name FROM sync_machines WHERE machine_id = ?').get(id)?.name ?? id;
+
 /** Name of the machine a stored profile path belongs to - null for this one. */
 export function machineNameOf(dir) {
   const id = dirMachine(dir);
   if (!id) return null;
-  return stmt('SELECT name FROM sync_machines WHERE machine_id = ?').get(id)?.name ?? id;
+  return machineCalled(id);
 }
 
 export function listPeers() {
@@ -627,6 +648,9 @@ export function addPeer(target, command = null) {
 export function removePeer(target) {
   return stmt('DELETE FROM sync_peers WHERE target = ?').run(target).changes > 0;
 }
+
+/** Which machine a target turned out to be. */
+export const peerIs = (target, id) => { stmt('UPDATE sync_peers SET machine_id = ? WHERE target = ?').run(id, target); };
 
 export function peerStatus(target, { status, error = null, machineId = null, command = null }) {
   stmt(`UPDATE sync_peers SET status = ?, error = ?, status_at = ?, machine_id = COALESCE(?, machine_id),

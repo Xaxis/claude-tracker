@@ -10,6 +10,9 @@ import {
   machine, TABLES, tableEnds, exportBatch, importBatch, welcome, saveState, listPeers, peerStatus,
 } from './replica.js';
 import { APPS } from './names.js';
+import { line } from './text.js';
+import { reachedBy } from './drive.js';
+import { checkServer } from './proof.js';
 
 /**
  * Syncing with trackers on other machines.
@@ -109,7 +112,7 @@ export function openLink({ input, output, serial, admit = () => null, onRows = (
     }
     if (typeof msg.id !== 'string' || !/^[0-9a-f]{6,32}$/.test(msg.id)) return fail('malformed hello');
     if (msg.id === me.id) return fail('both ends are the same index');
-    const name = String(msg.name ?? msg.id).replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, 64) || msg.id;
+    const name = line(String(msg.name ?? msg.id)).slice(0, 64) || msg.id;
     link.peer = { id: msg.id, name, epoch: String(msg.epoch ?? '').slice(0, 64), console: Number.isSafeInteger(msg.console) ? msg.console : 0 };
     settleHello(link.peer);
     // A probe only asks who is there.
@@ -156,7 +159,7 @@ export function openLink({ input, output, serial, admit = () => null, onRows = (
         if (link.peer) Promise.resolve().then(() => onControl(link, msg)).catch(() => {});
         return;
       case 'error':
-        link.error = String(msg.message ?? 'the other side hung up').slice(0, 500);
+        link.error = line(String(msg.message ?? 'the other side hung up')).slice(0, 500);
         return close();
       default:
         return;   // pings, and anything a newer version sends that this one does not know
@@ -346,7 +349,7 @@ export function advertise(port) {
   ensureDataDir();
   const token = crypto.randomBytes(24).toString('hex');
   const tmp = `${SERVER_FILE}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ pid: process.pid, port, token }), { mode: 0o600 });
+  fs.writeFileSync(tmp, JSON.stringify({ pid: process.pid, port, token, proof: 1 }), { mode: 0o600 });
   fs.renameSync(tmp, SERVER_FILE);
   return {
     token,
@@ -393,7 +396,7 @@ export function startSync({ serial, onRows, localState, onControl, localPanel = 
     try {
       peerStatus(peer.target, { status: 'connecting' });
       for (const command of peer.command ? [peer.command] : REMOTE_COMMANDS) {
-        const link = dial(peer.target, command, opts);
+        const link = dial(peer.target, command, { ...opts, admit(who, l) { reachedBy(peer, who.id); return admit(who, l); } });
         d.link = link;
         const hello = await link.hello;
         if (hello && !link.closed) {
@@ -477,6 +480,7 @@ export async function syncServe() {
   const say = (message) => { process.stdout.write(`${JSON.stringify({ t: 'error', message })}\n`); process.exitCode = 1; };
   const s = advertised();
   if (!s) return say(`claude-tracker is not running on ${host} - start it there with: claude-tracker service install`);
+  try { await checkServer(s); } catch (err) { return say(`could not reach the tracker on ${host}: ${err.message}`); }
   await new Promise((resolve) => {
     const req = http.request({
       host: '127.0.0.1', port: s.port, path: '/sync',
