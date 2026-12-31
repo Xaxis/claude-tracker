@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -43,6 +44,10 @@ const MIME = {
 
 /** The page runs its own script and no other, whatever text gets into it. */
 const POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+/** What a write has to carry: made at each start, and given to the page. The page of a proxy's name gets none: it only reads. */
+const TOKEN = crypto.randomBytes(32).toString('hex');
+const same = (a, b) => { const [x, y] = [a, b].map((v) => Buffer.from(String(v ?? ''))); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
 const clients = new Set();
 
@@ -109,7 +114,7 @@ function serveStatic(req, res, urlPath) {
       'content-security-policy': POLICY,
       'x-content-type-options': 'nosniff',
     });
-    res.end(buf);
+    res.end(rel === 'index.html' && isLoopback(req.headers.host) ? buf.toString().replace('name="tracker-token" content=""', `name="tracker-token" content="${TOKEN}"`) : buf);
   });
 }
 
@@ -161,12 +166,17 @@ function handleApi(req, res, url) {
  * make a browser send a request here, so a write must come from this
  * dashboard: the Host must be this loopback address (no DNS rebinding), any
  * Origin must be the same, and the body must be JSON, which no plain form or
- * cross-site fetch can send without asking first.
+ * cross-site fetch can send without asking first. And it must carry what this
+ * start gave its page, or the owner's key: anything else running here can
+ * reach this port too.
  */
 async function handleWrite(req, res, url) {
   const { host, origin } = req.headers;
   if (!isLoopback(host) || (origin && origin !== `http://${host}`) || !/^application\/json\b/i.test(String(req.headers['content-type'] ?? ''))) {
     return sendJson(res, { error: 'writes come from the dashboard itself' }, 403);
+  }
+  if (!same(req.headers['x-tracker-token'], TOKEN) && !same(req.headers.authorization, `Bearer ${ownerKey()}`)) {
+    return sendJson(res, { error: 'reload this page: the tracker has started again since', stale: true }, 403);
   }
   let body = '';
   for await (const chunk of req) {

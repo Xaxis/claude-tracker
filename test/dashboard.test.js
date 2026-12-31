@@ -71,6 +71,17 @@ test('the page works under its policy, and markup in a model\'s name is only tex
   assert.deepEqual(page.problems.filter((p) => !p.includes(`${url}x`)), [], 'nothing refused or thrown');
 });
 
+test('the page can still write, and goes on after the tracker has started again', { skip }, async () => {
+  assert.match(await page.eval('document.querySelector("meta[name=tracker-token]").content'), /^[0-9a-f]{64}$/);
+  // As a page left open over a restart has it.
+  await page.eval('document.querySelector("meta[name=tracker-token]").content = "0".repeat(64)');
+  const price = 'document.querySelector("#accounts input, .account input")';
+  await page.eval('[...document.querySelectorAll("button")].find((b) => b.textContent === "Set plan price").click()');
+  await page.until(price);
+  await page.eval(`${price}.value = '42'; ${price}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))`);
+  await page.until('/\\$42/.test(document.querySelector("main").textContent)');
+});
+
 test('a script put in the page does not run', { skip }, async () => {
   await page.eval('document.body.insertAdjacentHTML("beforeend", "<img id=bad src=data:, onerror=window.ran=1>"); new Promise((r) => { document.querySelector("#bad").addEventListener("error", r); })');
   assert.equal(await page.eval('window.ran ?? null'), null);

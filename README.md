@@ -1191,7 +1191,11 @@ from, and its buttons wait until it is back.
 
 The dashboard's writes (priority, run next, rescan, cleanups, plan prices) only come from the dashboard
 itself: a loopback `Host`, the same `Origin`, and a JSON body, so no other page
-open in your browser can send one.
+open in your browser can send one. Each also carries a token the tracker makes at
+every start and gives only its own page, or your own key as a bearer token, so a
+program that merely reaches the port cannot. One that reads the page can take the
+token from it: this stops accidents and other users' blind requests, not a program
+running as you, which could read your key too.
 
 ### Disk space
 

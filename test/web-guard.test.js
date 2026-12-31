@@ -63,12 +63,41 @@ test('this machine\'s own names are answered, through any port a tunnel gave it'
   }
 });
 
+const json = { 'content-type': 'application/json' };
+const pageToken = async (headers = {}) => /<meta name="tracker-token" content="([^"]*)">/.exec((await ask('/', { headers })).text)?.[1];
+const heard = () => { try { return fs.readFileSync(path.join(home, 'heavy.log'), 'utf8'); } catch { return ''; } };
+
+test('a write needs what the page was given, or the owner\'s key: another program here has neither', async () => {
+  const token = await pageToken();
+  assert.match(token, /^[0-9a-f]{64}$/);
+  const write = (p, body, headers) => ask(p, { method: 'POST', headers: { ...json, ...headers }, body: JSON.stringify(body) });
+  for (const [p, body] of [['/api/priority', { project: 'app', tier: 'high' }], ['/api/run-next', { pid: 1 }], ['/api/lending', { cores: 1 }], ['/api/plan-price', { account: 'a', usd: 1 }],
+    ['/api/cleanup', { id: 'x', step: 'run' }], ['/api/storage/rescan', {}]]) {
+    for (const headers of [{}, { 'x-tracker-token': '0'.repeat(64) }, { 'x-tracker-token': '' }, { authorization: 'Bearer nope' }]) {
+      const r = await write(p, body, headers);
+      assert.equal(r.status, 403, p);
+      assert.match(r.text, /reload this page/);
+    }
+  }
+  assert.equal(heard(), '');
+  assert.equal((await write('/api/priority', { project: 'app', tier: 'high' }, { 'x-tracker-token': token })).status, 200);
+  const owner = { authorization: `Bearer ${fs.readFileSync(path.join(data, 'owner.key'), 'utf8').trim()}` };
+  assert.equal((await write('/api/priority', { project: 'app', tier: 'low' }, owner)).status, 200);
+  assert.equal((await write('/api/priority', { project: 'app', tier: 'paused' }, { authorization: `Bearer ${fs.readFileSync(path.join(data, 'director.key'), 'utf8').trim()}` })).status, 403, 'never the director\'s');
+  assert.match(heard(), /--priority app high\n[\s\S]*--priority app low\n/);
+  assert.doesNotMatch(heard(), /paused/);
+  await stop(); await serve();
+  assert.notEqual(await pageToken(), token, 'each start has its own');
+  assert.equal((await write('/api/priority', { project: 'app', tier: 'high' }, { 'x-tracker-token': token })).status, 403);
+});
+
 test('a proxy\'s name is answered once the owner adds it, for reading only', async () => {
   const host = 'tracker.example';
   assert.equal(cli('hosts', 'add', 'Tracker.example').status, 0);
   assert.match(cli('hosts').stdout, /tracker\.example/);
   assert.equal((await ask('/api/health', { headers: { host } })).status, 200);
   assert.equal((await ask('/api/health', { headers: { host: 'other.example' } })).status, 403);
+  assert.equal(await pageToken({ host }), '', 'its page can only read');
   assert.equal((await ask('/api/priority', { method: 'POST', headers: { host, 'content-type': 'application/json' }, body: '{"project":"a","tier":"high"}' })).status, 403);
   assert.equal(cli('hosts', 'remove', 'tracker.example').status, 0);
   assert.equal((await ask('/api/health', { headers: { host } })).status, 403);

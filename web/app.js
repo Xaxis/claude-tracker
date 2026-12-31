@@ -332,10 +332,7 @@ function editPlanPrice(a, button) {
     if (save) {
       const v = input.value.trim();
       try {
-        const r = await fetch('/api/plan-price', { method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ account: a.accountUuid, usd: v === '' ? null : Number(v) }) });
-        const j = await r.json();
-        if (!r.ok) throw new Error(j.error ?? r.statusText);
+        await postJson('/api/plan-price', { account: a.accountUuid, usd: v === '' ? null : Number(v) });
       } catch (err) { alert(`The price was not saved: ${err.message}`); }
       loadFast().catch(() => {});
       loadSlow().catch(() => {});
@@ -1016,9 +1013,16 @@ function remoteNote(v) {
   return v.remote.online ? ` · as ${v.remote.name} reports it` : ` · ${v.remote.name} last reported ${duration(Date.now() - v.remote.at)} ago`;
 }
 
-async function postJson(url, body) {
-  const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+/** A write, with what the tracker gave this page. One left open while the tracker started again asks for the new one, once. */
+async function postJson(url, body, again = true) {
+  const given = $('meta[name=tracker-token]');
+  const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-tracker-token': given.content }, body: JSON.stringify(body) });
   const data = await r.json().catch(() => ({}));
+  if (data.stale && again) {
+    const page = new DOMParser().parseFromString(await (await fetch('/', { cache: 'no-store' })).text(), 'text/html');
+    given.content = page.querySelector('meta[name=tracker-token]')?.content ?? '';
+    return postJson(url, body, false);
+  }
   if (!r.ok) throw new Error(data.error ?? `${url} → ${r.status}`);
   return data;
 }
@@ -1797,10 +1801,7 @@ async function previewCleanup(c, button, onName) {
   button.textContent = 'Checking…';
   let p;
   try {
-    const r = await fetch('/api/cleanup', { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ id: c.id, step: 'preview', machine: machineState.on }) });
-    p = await r.json();
-    if (!r.ok) throw new Error(p.error ?? r.statusText);
+    p = await postJson('/api/cleanup', { id: c.id, step: 'preview', machine: machineState.on });
   } catch (err) {
     alert(`Could not check it: ${err.message}`);
     return;
@@ -1828,10 +1829,7 @@ async function previewCleanup(c, button, onName) {
   del.addEventListener('click', async () => {
     del.disabled = true;
     try {
-      const r = await fetch('/api/cleanup', { method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ id: c.id, step: 'run', machine: machineState.on }) });
-      const j = await r.json();
-      if (!r.ok) throw new Error(j.error ?? r.statusText);
+      await postJson('/api/cleanup', { id: c.id, step: 'run', machine: machineState.on });
       d.close();
       loadStorage();
     } catch (err) { del.disabled = false; alert(`It did not start: ${err.message}`); }

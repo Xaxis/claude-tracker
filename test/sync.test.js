@@ -94,8 +94,9 @@ if (process.argv[2] === 'set') {
     async get(p) { return (await fetch(`http://127.0.0.1:${port}${p}`)).json(); },
     /** A write as the dashboard makes it. */
     async post(p, body) {
+      const token = /name="tracker-token" content="(\w+)"/.exec(await (await fetch(`http://127.0.0.1:${port}/`)).text())[1];
       const r = await fetch(`http://127.0.0.1:${port}${p}`, { method: 'POST', body: JSON.stringify(body),
-        headers: { 'content-type': 'application/json', origin: `http://127.0.0.1:${port}` } });
+        headers: { 'content-type': 'application/json', 'x-tracker-token': token, origin: `http://127.0.0.1:${port}` } });
       return { status: r.status, body: await r.json() };
     },
     heavyLog: () => { try { return fs.readFileSync(path.join(home, 'heavy.log'), 'utf8'); } catch { return ''; } },
