@@ -60,6 +60,19 @@ export async function call(token, method, args = {}) {
 }
 
 /**
+ * A file someone sent. A message says where its file is, and the token goes
+ * with the request, so only Slack's own file host is asked, and a redirect
+ * from there is not followed. A test stands in for that host by naming its own.
+ */
+export async function download(token, url) {
+  const u = URL.canParse(url) ? new URL(url) : null;
+  if (!u || u.origin !== (process.env.CLAUDE_TRACKER_TEST_SLACK_FILES || 'https://files.slack.com')) throw new Error('it is not a file on Slack');
+  const res = await fetch(u, { headers: { authorization: `Bearer ${token}` }, redirect: 'manual' });
+  if (!res.ok) throw new Error(`Slack said ${res.status}`);
+  return Buffer.from(await res.arrayBuffer());
+}
+
+/**
  * Web API calls one at a time, most urgent first, paced well inside Slack's
  * limits. Answers to the person go first, the conversation next, and refreshes
  * of a thread's header last - and a refresh still waiting is replaced by a

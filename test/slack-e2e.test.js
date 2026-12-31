@@ -53,7 +53,7 @@ function machine(name, port) {
   fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: `${name}-acct`, emailAddress: `${name}@example.com` } }));
   const env = {
     ...env0, HOME: home, CLAUDE_TRACKER_DIR: data, CLAUDE_TRACKER_NOTIFY: '0', NO_COLOR: '1', CLAUDE_TRACKER_SSH: fakeSsh,
-    CLAUDE_TRACKER_SLACK_API: slack.api, CLAUDE_TRACKER_PANES_MS: '250',
+    CLAUDE_TRACKER_SLACK_API: slack.api, CLAUDE_TRACKER_TEST_SLACK_FILES: new URL(slack.api).origin, CLAUDE_TRACKER_PANES_MS: '250',
     BOX_GPU_DIR: path.join(home, 'box-gpu'), BOX_HEAVY_DIR: path.join(home, 'box-heavy'), BOX_GPU_STATE: path.join(home, 'gpu-state'),
   };
   return {
@@ -134,6 +134,16 @@ test('a reply in the thread is typed into the session, and its answer comes back
   await sleep(2500);
   assert.equal(inThread(one.root.ts).length - before, 1, `one message for the turn, nothing else: ${JSON.stringify(inThread(one.root.ts).slice(before).map((p) => p.text))}`);
   assert.ok(!blocksText(reply).includes('at the terminal'), 'not echoed back as if typed at the terminal');
+});
+
+test('a file sent with a reply is saved here; one from anywhere but Slack is said not to have come', { skip: !hasTmux, timeout: 60_000 }, async () => {
+  const url = slack.file('f1', 'what is in it');
+  slack.message({ channel: 'C1', user: 'U1', text: 'look at this', thread_ts: one.root.ts, files: [
+    { name: 'a.txt', size: 13, url_private: url }, { name: 'b.txt', size: 1, url_private: 'http://127.0.0.1:9/b' }] });
+  const typed = await until('the prompt with the file', () => prompts(one.s.transcript).find((p) => p.startsWith('look at this')));
+  assert.equal(fs.readFileSync(typed.match(/Attached: (\S+)/)[1], 'utf8'), 'what is in it');
+  await until('the other said', () => inThread(one.root.ts).find((p) => /b\.txt not attached: .*not a file on Slack/.test(blocksText(p))));
+  await until('the answer', () => inThread(one.root.ts).find((p) => /echo: look at this/.test(p.text)));
 });
 
 test('a message sent through the Claude connector is typed as written, and its answer says so', { skip: !hasTmux, timeout: 30_000 }, async () => {
