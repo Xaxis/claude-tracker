@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { DB_PATH, ensureDataDir } from './paths.js';
+import { DB_PATH, ensureDataDir, privateDb } from './paths.js';
 import { PRICING_ID, repriceSql } from './pricing.js';
 
 const PRAGMAS = `
@@ -661,7 +661,7 @@ let _db = null;
 export function db() {
   if (_db) return _db;
   ensureDataDir();
-  _db = new DatabaseSync(DB_PATH);
+  _db = new DatabaseSync(privateDb(DB_PATH));
   _db.exec(PRAGMAS);
   ensureSchema(_db);
   repriceIfChanged(_db);

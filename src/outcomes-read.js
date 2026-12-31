@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { gitTop, projectOf } from './machine.js';
 import { landingsOf, reposOf } from './landing.js';
+import { privateDb } from './paths.js';
 
 /**
  * One pass over the transcripts for the outcome log (outcomes.js), run as a
@@ -31,7 +32,7 @@ const N = Object.fromEntries(Object.entries({
 }).map(([k, v]) => [k, Buffer.from(v)]));
 
 export function openStore(file) {
-  const d = new DatabaseSync(file);
+  const d = new DatabaseSync(privateDb(file));
   d.exec(`PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;
     CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, ino INTEGER, offset INTEGER NOT NULL, state TEXT);
     CREATE TABLE IF NOT EXISTS asks (id TEXT PRIMARY KEY, session TEXT, at INTEGER, by TEXT, title TEXT, cwd TEXT, edited INTEGER NOT NULL DEFAULT 0);

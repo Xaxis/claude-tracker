@@ -1451,7 +1451,7 @@ to `127.0.0.1` only and answers only to this machine's own names (`127.0.0.1`,
 `localhost`, `::1`), so a website whose name is made to point here reads nothing.
 Behind a proxy of your own, add its name with `claude-tracker hosts add <name>`:
 whoever gets through that proxy can then read everything, so it has to ask who
-they are. The index lives in `~/.claude/tracker/`. A sync
+they are. The index lives in `~/.claude/tracker/`, a folder only you can open. A sync
 connection reaches it only through `sync serve`, which has to show a token kept
 in a file only you can read. If you have work go on with another provider
 (`claude-tracker fallback`), what that session was asked and answered goes to that

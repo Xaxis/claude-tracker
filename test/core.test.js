@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 
 // Point the tracker at a scratch database before anything imports it.
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-tracker-test-'));
@@ -1273,4 +1274,21 @@ test('queries bind by bare ?, which every Node that runs the tracker supports', 
   for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.js'))) {
     assert.doesNotMatch(fs.readFileSync(path.join(dir, f), 'utf8'), /[=(,\s]\?\d/, f);
   }
+});
+
+test('the data folder and the index are this user\'s alone, those made before included', async () => {
+  const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ct-modes-')), 'deep', 'tracker');
+  const env = { ...process.env, CLAUDE_TRACKER_DIR: dir };
+  const modes = () => Object.fromEntries(['', 'tracker.db', 'tracker.db-wal', 'tracker.db-shm'].map((f) => [f, (fs.statSync(path.join(dir, f)).mode & 0o777).toString(8)]));
+  // It is left open, so what it writes beside the index is there to look at.
+  const open = () => spawnSync(process.execPath, ['-e', `import('${path.resolve('src/db.js')}').then(({ setMeta }) => { setMeta('x', '1'); process.kill(process.pid, 'SIGKILL'); })`], { env, stdio: 'ignore' });
+  const run = () => { const was = process.umask(0o022); try { assert.equal(open().signal, 'SIGKILL'); } finally { process.umask(was); } };
+  const mine = { '': '700', 'tracker.db': '600', 'tracker.db-wal': '600', 'tracker.db-shm': '600' };
+  run();
+  assert.deepEqual(modes(), mine);
+  fs.chmodSync(dir, 0o755);
+  for (const f of ['tracker.db', 'tracker.db-wal', 'tracker.db-shm']) fs.chmodSync(path.join(dir, f), 0o644);
+  run();
+  assert.deepEqual(modes(), mine);
+  fs.rmSync(path.dirname(path.dirname(dir)), { recursive: true, force: true });
 });

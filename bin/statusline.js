@@ -32,7 +32,7 @@ try {
 if (d.session_id) {
   try {
     const dir = path.join(DATA_DIR, 'live');
-    fs.mkdirSync(dir, { recursive: true });
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const rec = {
       ts: Date.now(), session_id: d.session_id, config_dir: configDir,
       cwd: d.cwd ?? d.workspace?.current_dir ?? null, model: d.model?.id ?? null,
