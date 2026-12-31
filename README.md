@@ -984,9 +984,40 @@ new code unasked, only once you turn it on.
   again. claude-core's `install.sh` is run and its guard has to refuse one
   command and allow another, or it goes back too.
 - **A version that failed is not tried again;** the next one is.
+- **With a release key, only what the owner signed is installed.** See
+  *Releases* below. Until a version carries one, whatever is on main is.
 - It waits for a cleanup, a write or a message being typed into a session to
   finish. An origin that cannot be reached is tried again later, and said after
   a day.
+
+#### Releases
+
+Whoever can push to the origin's main can otherwise run code on every machine
+that updates itself. `release-keys.json` lists the ed25519 keys a version takes
+(at most two) and the origins it takes them from; while `keys` is empty, nothing
+here applies. Once the version a machine runs has one, that machine:
+
+- goes only to a commit with a tag `release/<n>` signed by one of those keys, over
+  the number and the commit, and never to a number it has had or an older commit;
+- compares the whole address of the origin, not only the repository's name;
+- says of anything newer on main that it is not in a signed release, in
+  `claude-tracker update`, and on the dashboard when a release's signature is wrong.
+
+This covers claude-tracker's own checkout, not claude-core's, which still follows
+its main. `git pull` by hand checks no signature.
+
+```sh
+scripts/release keygen ~/.config/claude-tracker/release.pem   # once: asks a passphrase, prints the public half
+scripts/release                                               # sign the commit here as the next release, and push its tag
+```
+
+*Starting:* put the public half in `keys`, commit, push. Every machine updates to
+that commit as it always has, and from there takes only signed ones; the first is
+`scripts/release` on that commit or a later one. *Changing keys:* release a version
+with both, signed with the old one, then sign with the new one and drop the old
+one. A machine that was off goes through that release on its way. The key is
+refused inside the repository and never leaves the machine it is on. Keep a copy of it:
+without it, each machine has to be moved by hand once.
 
 A machine that loses power between the two can be left on a version that does
 not start: `git reset --keep ORIG_HEAD` in its checkout takes it back. A change

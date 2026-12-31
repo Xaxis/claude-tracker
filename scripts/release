@@ -1,0 +1,73 @@
+#!/usr/bin/env node
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { KEYS_FILE, accepted, publicHalf, readRelease, sign } from '../src/release.js';
+
+/** Signs the commit checked out here as the next release and pushes its tag. The owner's to run: see "Releases" in the README. */
+
+const USAGE = `scripts/release [--key <file>] [--no-push]   sign the commit here, which has to be on the origin's main
+scripts/release keygen <file>               make a key, kept outside this repository, and print its public half`;
+
+const repo = fs.realpathSync(path.join(import.meta.dirname, '..'));
+const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const stop = (why) => { console.error(why); process.exit(1); };
+const secret = (ask) => process.env.RELEASE_PASSPHRASE
+  ?? execFileSync('bash', ['-c', 'read -rsp "$1" p </dev/tty && printf "\\n" >&2 && printf %s "$p"', 'bash', ask], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+
+/** A key inside the repository is one `git add` away from being everyone's. */
+function outside(file) {
+  const dir = fs.realpathSync(path.dirname(path.resolve(file)));
+  if (`${dir}${path.sep}`.startsWith(repo + path.sep)) stop('keep the key outside this repository');
+  return path.join(dir, path.basename(file));
+}
+
+function keygen(file) {
+  const at = outside(file);
+  const passphrase = secret('A passphrase for it: ');
+  if (passphrase.length < 8) stop('a passphrase of at least 8 characters');
+  const { privateKey } = crypto.generateKeyPairSync('ed25519');
+  fs.writeFileSync(at, privateKey.export({ format: 'pem', type: 'pkcs8', cipher: 'aes-256-cbc', passphrase }), { mode: 0o600, flag: 'wx' });
+  console.log(`${at} is the key. Its public half, for "keys" in ${KEYS_FILE}:\n${publicHalf(privateKey)}`);
+}
+
+function readKey(file) {
+  const at = outside(file);
+  if (fs.statSync(at).mode & 0o077) stop(`others can read ${at}: chmod 600 it`);
+  const pem = fs.readFileSync(at);
+  return crypto.createPrivateKey(/ENCRYPTED/.test(String(pem)) ? { key: pem, passphrase: secret('The key\'s passphrase: ') } : pem);
+}
+
+function release(args) {
+  const i = args.indexOf('--key');
+  const file = i >= 0 ? args[i + 1] : process.env.CLAUDE_TRACKER_RELEASE_KEY ?? path.join(os.homedir(), '.config', 'claude-tracker', 'release.pem');
+  if (!file || !fs.existsSync(file)) stop(`no key at ${file}\n${USAGE}`);
+  if (git('status', '--porcelain')) stop('there are changes here that are not committed');
+  const commit = git('rev-parse', 'HEAD');
+  git('fetch', '-q', '--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main', '+refs/tags/release/*:refs/releases/*');
+  try { git('merge-base', '--is-ancestor', commit, 'refs/remotes/origin/main'); } catch { stop('this commit is not on the origin\'s main: push it first'); }
+
+  const key = readKey(file), half = publicHalf(key);
+  const keysAt = (c) => accepted(git('show', `${c}:${KEYS_FILE}`)).keys;
+  const past = git('for-each-ref', 'refs/releases', '--format=%(refname:lstrip=2)').split('\n').filter((n) => /^[1-9]\d*$/.test(n)).map(Number).sort((a, b) => b - a);
+  const last = past[0] ? readRelease(git('for-each-ref', `refs/releases/${past[0]}`, '--format=%(contents)'), []) : null;
+  if (last?.commit === commit) stop(`this commit is release ${last.n} already`);
+  if (last) try { git('merge-base', '--is-ancestor', last.commit, commit); } catch { stop(`release ${last.n} is not behind this commit: machines never go back`); }
+  // Machines check it with the keys of the version they run: the last release's.
+  if (!keysAt(last?.commit ?? commit).some((k) => publicHalf(k) === half)) stop(`machines on ${last ? `release ${last.n}` : 'this commit'} do not take this key: release one that adds it to ${KEYS_FILE} first, signed with a key they take`);
+  if (!keysAt(commit).length) stop(`${KEYS_FILE} here has no keys: machines on this version would take anything on main`);
+
+  const n = (past[0] ?? 0) + 1;
+  git('tag', '-a', '--no-sign', '--cleanup=verbatim', '-m', sign(n, commit, key), `release/${n}`, commit);
+  if (!args.includes('--no-push')) git('push', '-q', 'origin', `refs/tags/release/${n}`);
+  console.log(`release ${n}: ${commit.slice(0, 7)}${args.includes('--no-push') ? `, not pushed: git push origin refs/tags/release/${n}` : ''}`);
+}
+
+const args = process.argv.slice(2);
+try {
+  if (args[0] === 'keygen' && args[1]) keygen(args[1]);
+  else if (args.length && !args[0].startsWith('--') || args.includes('--help')) stop(USAGE);
+  else release(args);
+} catch (err) { stop(String(err.stderr || err.message).trim()); }

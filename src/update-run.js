@@ -8,7 +8,7 @@ import { serviceStatus } from './service.js';
  * launchd or systemd starts again, then watches the new one answer.
  */
 
-const { dir, port, pid, from, to } = JSON.parse(process.argv[2]);
+const { dir, port, pid, from, to, release } = JSON.parse(process.argv[2]);
 const PROOF = Number(process.env.CLAUDE_TRACKER_UPDATE_PROOF) || 20;    // seconds the same process has to keep answering
 const TRIES = Number(process.env.CLAUDE_TRACKER_UPDATE_TRIES) || 300;   // counted, not timed: a laptop asleep has not failed
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -37,7 +37,7 @@ if (!moved.ok) note('tracker', { proving: null, why: `git would not move it: ${m
 else {
   say(`${from.slice(0, 7)} to ${to.slice(0, 7)}`);
   stop(pid);
-  if (await answers(pid)) { outcome.worked('tracker', from, to); say(`${to.slice(0, 7)} works`); }
+  if (await answers(pid)) { outcome.worked('tracker', from, to, release); say(`${to.slice(0, 7)} works`); }
   else {
     const back = await goBack(dir, from, to);
     outcome.failed('tracker', from, to, back ? 'the tracker did not answer after it' : 'the tracker did not answer after it, and the checkout had changed since, so it was left');
