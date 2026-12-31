@@ -178,6 +178,8 @@ export function startDirector({ hands, log = () => {} }) {
     take: d.prepare('DELETE FROM director_sessions WHERE session_id = ?'),
     move: d.prepare('UPDATE OR REPLACE director_sessions SET session_id = ? WHERE session_id = ?'),
     start: d.prepare('SELECT * FROM director_starts WHERE ref = ?'),
+    moving: d.prepare("SELECT id FROM moves WHERE from_session = ? AND status IN ('stopping', 'starting') ORDER BY at DESC LIMIT 1"),
+    movingTold: d.prepare("SELECT 1 FROM director_events WHERE session = ? AND kind = 'exited' AND json_extract(detail, '$.moving') = ?"),
     begin: d.prepare('INSERT INTO director_starts (ref, at, provider, socket, cwd, prompt) VALUES (?, ?, ?, ?, ?, ?)'),
     opened: d.prepare('UPDATE director_starts SET pane = ?, tmux = ?, cwd = ?, profile = ?, socket = ?, writes = ? WHERE ref = ?'),
     cameUp: d.prepare('UPDATE director_starts SET session = ? WHERE ref = ?'),
@@ -238,6 +240,7 @@ export function startDirector({ hands, log = () => {} }) {
   const seen = new Map();      // session id -> what was last seen of it, and what it was told
   const launches = new Map();  // pane -> a session the director started, until it shows up
   const byPane = new Map();    // pane -> the ref it was started for, until it is up and its first message is typed
+  const leaving = new Set();   // moves whose first session is seen gone: its `exited` told, or about to be
   let looked = false;
 
   const percentOf = (c) => (c?.tokens && c?.compactAt ? Math.round((c.tokens / c.compactAt) * 100) : null);
@@ -304,10 +307,14 @@ export function startDirector({ hands, log = () => {} }) {
       clearTimeout(v.waitTimer); clearTimeout(v.doneTimer);
       const started = q.own.get(id)?.how === 'started';
       q.take.run(id);
-      if (!started || !v.s.pane) { emit(id, 'exited'); continue; }
+      // Ended to go on with another provider (fallback.js): said with it, so no one starts that work again.
+      const moving = q.moving.get(id)?.id;
+      if (moving) leaving.add(moving);
+      const left = (more) => emit(id, 'exited', moving || more ? { ...more, ...(moving ? { moving } : {}) } : null);
+      if (!started || !v.s.pane) { left(); continue; }
       // One it started goes with its tmux session; ended other than by its stop, what it last showed is kept.
       closeAfter(v).then(({ screen, closed }) => {
-        emit(id, 'exited', screen ? { screen } : null);
+        left(screen ? { screen } : null);
         if (!v.stopping) {
           bridge?.directorAfter(id, `:robot_face: ${whoIs(v.s.provider)} ended without *the director* stopping it${closed ? ', so its tmux session was closed' : ''}${screen ? `. Its last lines:\n\`\`\`${screen}\`\`\`` : ''}`).catch(() => {});
         }
@@ -1339,6 +1346,8 @@ export function startDirector({ hands, log = () => {} }) {
       if (v) v.stopping = true;
       try { await hands.act({ op: 'end', sessionId: s.sessionId, text: typedFor(s.provider, { name: 'exit' }) }); } catch (err) { this.unstop(s); throw err; }
     },
+    /** A move's first session, gone while the tracker was down: its end is told now, if it never was. */
+    left(id, moving) { if (!leaving.has(moving) && !q.movingTold.get(id, moving)) emit(id, 'exited', { moving }); },
     unstop(s) { const v = seen.get(s.sessionId); if (v) v.stopping = false; },
     /** `on`: the tmux server to put it on. */
     start: (as, ref, b, on) => startOnce(as, ref, b, as === 'owner' ? ownerStart : (x, once) => launch(x, once, true), on),

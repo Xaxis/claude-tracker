@@ -17,7 +17,7 @@ import path from 'node:path';
  *   LIMIT …  stops on the plan's usage limit, as Claude Code records it: an error of its own, never sent to the API
  *   LIMIT n  the same, back in n seconds from now
  *   CRASH …  fails, and exits as it does
- *   /exit   quits
+ *   /exit   quits, or while its config dir has a file `slow-exit`, says so and waits for that to go
  *
  * Ctrl-C quits at once, so a test can tell if the tracker ever sends one.
  *
@@ -87,7 +87,12 @@ function submit(text) {
     return;
   }
   if (status === 'busy') { queued.push(text); draw(); return; }
-  if (text === '/exit') { cleanup(); process.exit(0); }
+  if (text === '/exit') {
+    const quit = () => { cleanup(); process.exit(0); };
+    if (!fs.existsSync(path.join(process.argv[2], 'slow-exit'))) quit();
+    process.stdout.write('\r\nExiting\r\n');
+    return void setInterval(() => { if (!fs.existsSync(path.join(process.argv[2], 'slow-exit'))) quit(); }, 50);
+  }
   const command = text.match(/^\/(\S+)\s*(.*)$/);
   write({ type: 'user', origin: { kind: 'human' }, promptSource: 'typed', message: {
     content: command ? `<command-name>/${command[1]}</command-name>\n<command-message>${command[1]}</command-message>\n<command-args>${command[2]}</command-args>` : text,

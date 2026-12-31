@@ -521,7 +521,10 @@ For a dashboard, on the director's API (below):
 | `POST /api/director/fallback` | `{ project?, mode, provider, model, effort?, waitMin? }`, with your key only. `mode`: `off`, `ask`, `auto`, or `null` to take a project's own away |
 | `POST /api/director/fallback/<id>` | `{ move: true }` or `{ move: false }`: your answer, with your key only. `true` also tries a failed one again |
 
-Each change of a move is a `fallback` event on its first session.
+Each change of a move is a `fallback` event on its first session. That session's
+`exited` event, which comes after the one that says `stopping`, has the move's id
+as `detail.moving`, also when the tracker was restarted in between: its work is
+going on, so don't start it again.
 `test/fixtures/fallback-api.json` holds examples, recorded from a real run.
 Settings are per machine, in `~/.claude/tracker/fallback.json`.
 

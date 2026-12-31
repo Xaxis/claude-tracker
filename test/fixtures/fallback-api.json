@@ -17,7 +17,7 @@
       },
       "moves": [],
       "machine": {
-        "id": "6d6db7d04bf6",
+        "id": "e95b5dd3843d",
         "name": "box",
         "here": true
       }
@@ -49,7 +49,7 @@
     },
     "status": 409,
     "response": {
-      "error": "Codex can't take over work: nothing yet stops a Codex started here from running what must not be run, so it may read and not write"
+      "error": "Codex can't take over work: nothing here stops a Codex from running what must not be run: claude-core's codex-guard is not installed. Also, its sandbox can run no command here: no. Also, its MCP servers could not be listed: no"
     }
   },
   "set overall": {
@@ -94,19 +94,19 @@
       },
       "moves": [
         {
-          "id": "69636f1dc61a",
-          "at": 1798733894423,
-          "changed": 1798733894439,
+          "id": "a5cd1a1a9f69",
+          "at": 1798739080192,
+          "changed": 1798739081208,
           "project": "alpha",
           "cwd": "/home/you/work/alpha",
           "status": "asked",
           "why": null,
           "mode": "ask",
-          "until": 1798741089000,
+          "until": 1798746268000,
           "owner": "owner",
           "from": {
             "provider": "claude-code",
-            "session": "3c652054-de0e-49ab-afe6-210c2acd4f73",
+            "session": "1e91d514-9585-4b10-8f07-e6e8c496678a",
             "tmux": "alpha"
           },
           "to": {
@@ -119,7 +119,7 @@
         }
       ],
       "machine": {
-        "id": "6d6db7d04bf6",
+        "id": "e95b5dd3843d",
         "name": "box",
         "here": true
       }
@@ -128,7 +128,7 @@
   "refused: the director answers": {
     "key": "director",
     "method": "POST",
-    "path": "/api/director/fallback/69636f1dc61a",
+    "path": "/api/director/fallback/a5cd1a1a9f69",
     "body": {
       "move": true
     },
@@ -140,26 +140,26 @@
   "answer: move": {
     "key": "owner",
     "method": "POST",
-    "path": "/api/director/fallback/69636f1dc61a",
+    "path": "/api/director/fallback/a5cd1a1a9f69",
     "body": {
       "move": true
     },
     "status": 200,
     "response": {
       "move": {
-        "id": "69636f1dc61a",
-        "at": 1798733894423,
-        "changed": 1798733902742,
+        "id": "a5cd1a1a9f69",
+        "at": 1798739080192,
+        "changed": 1798739089892,
         "project": "alpha",
         "cwd": "/home/you/work/alpha",
         "status": "stopping",
         "why": null,
         "mode": "ask",
-        "until": 1798741089000,
+        "until": 1798746268000,
         "owner": "owner",
         "from": {
           "provider": "claude-code",
-          "session": "3c652054-de0e-49ab-afe6-210c2acd4f73",
+          "session": "1e91d514-9585-4b10-8f07-e6e8c496678a",
           "tmux": "alpha"
         },
         "to": {
@@ -190,47 +190,139 @@
       },
       "moves": [
         {
-          "id": "69636f1dc61a",
-          "at": 1798733894423,
-          "changed": 1798733908171,
+          "id": "a5cd1a1a9f69",
+          "at": 1798739080192,
+          "changed": 1798739096945,
           "project": "alpha",
           "cwd": "/home/you/work/alpha",
           "status": "moved",
           "why": null,
           "mode": "ask",
-          "until": 1798741089000,
+          "until": 1798746268000,
           "owner": "owner",
           "from": {
             "provider": "claude-code",
-            "session": "3c652054-de0e-49ab-afe6-210c2acd4f73",
+            "session": "1e91d514-9585-4b10-8f07-e6e8c496678a",
             "tmux": "alpha"
           },
           "to": {
             "provider": "pal",
             "model": "large",
             "effort": "great",
-            "session": "pal-333dedd6fb0f",
+            "session": "pal-56383754383b",
             "tmux": "alpha-2"
           }
         }
       ],
       "machine": {
-        "id": "6d6db7d04bf6",
+        "id": "e95b5dd3843d",
         "name": "box",
         "here": true
       }
     }
   },
+  "its first session has ended": {
+    "key": "director",
+    "method": "GET",
+    "path": "/api/director/events?after=5",
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "seq": 6,
+          "at": 1798739091242,
+          "session": "1e91d514-9585-4b10-8f07-e6e8c496678a",
+          "kind": "exited",
+          "detail": {
+            "moving": "a5cd1a1a9f69"
+          }
+        },
+        {
+          "seq": 7,
+          "at": 1798739095127,
+          "session": "1e91d514-9585-4b10-8f07-e6e8c496678a",
+          "kind": "fallback",
+          "detail": {
+            "id": "a5cd1a1a9f69",
+            "at": 1798739080192,
+            "changed": 1798739095126,
+            "project": "alpha",
+            "cwd": "/home/you/work/alpha",
+            "status": "starting",
+            "why": null,
+            "mode": "ask",
+            "until": 1798746268000,
+            "owner": "owner",
+            "from": {
+              "provider": "claude-code",
+              "session": "1e91d514-9585-4b10-8f07-e6e8c496678a",
+              "tmux": "alpha"
+            },
+            "to": {
+              "provider": "pal",
+              "model": "large",
+              "effort": "great",
+              "session": null,
+              "tmux": null
+            }
+          }
+        },
+        {
+          "seq": 8,
+          "at": 1798739096365,
+          "session": "pal-56383754383b",
+          "kind": "started",
+          "detail": {
+            "cwd": "/home/you/work/alpha",
+            "owner": "owner",
+            "tmux": "alpha-2",
+            "provider": "pal"
+          }
+        },
+        {
+          "seq": 9,
+          "at": 1798739096945,
+          "session": "1e91d514-9585-4b10-8f07-e6e8c496678a",
+          "kind": "fallback",
+          "detail": {
+            "id": "a5cd1a1a9f69",
+            "at": 1798739080192,
+            "changed": 1798739096945,
+            "project": "alpha",
+            "cwd": "/home/you/work/alpha",
+            "status": "moved",
+            "why": null,
+            "mode": "ask",
+            "until": 1798746268000,
+            "owner": "owner",
+            "from": {
+              "provider": "claude-code",
+              "session": "1e91d514-9585-4b10-8f07-e6e8c496678a",
+              "tmux": "alpha"
+            },
+            "to": {
+              "provider": "pal",
+              "model": "large",
+              "effort": "great",
+              "session": "pal-56383754383b",
+              "tmux": "alpha-2"
+            }
+          }
+        }
+      ],
+      "next": 9
+    }
+  },
   "refused: answered already": {
     "key": "owner",
     "method": "POST",
-    "path": "/api/director/fallback/69636f1dc61a",
+    "path": "/api/director/fallback/a5cd1a1a9f69",
     "body": {
       "move": true
     },
     "status": 409,
     "response": {
-      "error": "Claude in alpha ran out of usage until Dec 31, 9:18 AM, so Pal (large, great) went on with it, in tmux session alpha-2."
+      "error": "Claude in alpha ran out of usage until Dec 31, 10:44 AM, so Pal (large, great) went on with it, in tmux session alpha-2."
     }
   }
 }

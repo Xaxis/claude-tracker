@@ -77,6 +77,14 @@ const buttons = (m) => m.blocks.filter((b) => b.type === 'actions').flatMap((b) 
 const tap = (m, i, user = 'U1') => slack.push('interactive', { type: 'block_actions', user: { id: user }, channel: { id: 'C1' }, message: { ts: m.ts }, actions: [{ action_id: buttons(m)[i].action_id, value: buttons(m)[i].value }] });
 const palTold = (id) => fs.readFileSync(path.join(pal, 'talks', `${id}.ndjson`), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((e) => e.who === 'me').map((e) => e.what);
 const typeIn = (name, words) => { tmux('send-keys', '-t', `=${name}:`, '-l', words); tmux('send-keys', '-t', `=${name}:`, 'Enter'); };
+/** A move's first session is told to have ended once, as part of it, and after the move is told to be stopping it. */
+async function left(id, move) {
+  const { events } = await ok('director', 'GET', '/events?after=0');
+  const its = events.filter((e) => e.session === id), out = its.filter((e) => e.kind === 'exited');
+  assert.deepEqual(out.map((e) => e.detail?.moving), [move]);
+  assert.ok(its.find((e) => e.kind === 'fallback' && e.detail.status === 'stopping').seq < out[0].seq);
+  return out[0];
+}
 /** A Claude the owner started by hand in a folder of its own. */
 async function claude(name) {
   tmux('new-session', '-d', '-s', name, '-x', '120', '-y', '40', '-c', work(name), 'sh');
@@ -194,6 +202,8 @@ test('yes: the first has ended before the next starts in its folder, told what w
   const s = (await sessions()).find((x) => x.id === m.to.session);
   assert.deepEqual([s.provider, s.cwd, s.owner], ['pal', cwd, 'owner']);
   await rec('one moved', 'owner', 'GET', '/fallback');
+  const out = await left(t.a, id);
+  await rec('its first session has ended', 'director', 'GET', `/events?after=${out.seq - 1}`);
   await rec('refused: answered already', 'owner', 'POST', `/fallback/${id}`, { move: true }, 409);
   assert.ok(tmux('has-session', '-t', `=${m.to.tmux}`).status === 0, 'on the tmux server the first was on');
   t.pal = m.to.session; t.palTmux = m.to.tmux;
@@ -258,6 +268,23 @@ test('one that can\'t start is said to have failed, with how to go on where it w
   assert.match((await until('it told', () => palTold(again.to.session)))[0], /ran out of usage/);
 });
 
+test('a first session that ends while the tracker is down is told to have ended, as part of its move', { skip, timeout: 90_000 }, async () => {
+  const id = await claude('golf'), slow = path.join(prof, 'slow-exit');
+  const file = fs.readdirSync(path.join(prof, 'sessions')).map((f) => path.join(prof, 'sessions', f)).find((f) => fs.readFileSync(f, 'utf8').includes(id));
+  const pid = Number(path.basename(file, '.json'));
+  await spend('golf', id);
+  fs.writeFileSync(slow, '');
+  await set({ project: 'golf', mode: 'auto', ...PAL });
+  await until('it told to end', () => /Exiting/.test(tmux('capture-pane', '-p', '-t', '=golf:').stdout));
+  await stop('SIGKILL');
+  process.kill(pid, 0);   // throws, had it gone while the tracker could see
+  fs.rmSync(slow);
+  await until('it gone', () => { try { process.kill(pid, 0); return false; } catch { return true; } });
+  await serve();
+  const m = await became(id, 'moved');
+  await left(id, m.id);
+});
+
 test('a tracker killed in the middle goes on from there, and starts one, not two', { skip, timeout: 90_000 }, async () => {
   const id = await claude('echo');
   await spend('echo', id);
@@ -269,6 +296,7 @@ test('a tracker killed in the middle goes on from there, and starts one, not two
   const m = await became(id, 'moved');
   await settle();
   assert.deepEqual((await sessions()).filter((s) => s.cwd === work('echo')).map((s) => s.id), [m.to.session]);
+  await left(id, m.id);
 });
 
 test('the director\'s goes on as the director\'s', { skip, timeout: 90_000 }, async () => {
@@ -276,6 +304,7 @@ test('the director\'s goes on as the director\'s', { skip, timeout: 90_000 }, as
   const { id } = await until('one started', async () => { const r = await call('director', 'POST', '/sessions', { cwd: work('foxtrot'), provider: 'claude-code', prompt: 'LIMIT 7200', ref: 'job-1' }); return r.status === 200 && r.body; });
   const m = await became(id, 'moved');
   assert.equal(m.owner, 'director');
+  await left(id, m.id);
   assert.equal((await sessions()).find((s) => s.id === m.to.session).owner, 'director');
   const { events } = await ok('director', 'GET', '/events?after=0');
   assert.ok(events.some((e) => e.kind === 'fallback' && e.session === id && e.detail.status === 'moved' && e.detail.to.session === m.to.session));

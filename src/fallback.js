@@ -270,6 +270,7 @@ export function startFallback({ sessions, act, standing, director, bridge, tell,
         if (Date.now() > end) { director.unstop(s); return tellOf(set(r.id, { status: 'failed', why: 'it did not end when told to, so nothing was started beside it' })); }
       }
     } else if (!r.handoff) return tellOf(set(r.id, { status: 'failed', why: 'it ended before what it was doing could be read' }));
+    else director.left(r.from_session, r.id);
     return set(r.id, { status: 'starting', why: null });
   }
 
