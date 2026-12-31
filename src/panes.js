@@ -48,8 +48,8 @@ function exec(cmd, args, { input, timeout = 5000, maxBuffer = 4 << 20 } = {}) {
   });
 }
 
-/** Whether a session runs on the tmux server something was started on: pane ids are each server's own, and repeat. */
-export const onServer = (s, started) => started.socket == null || s.socket == null || s.socket === started.socket;
+/** Whether a session runs on the tmux server something was started on: pane ids are each server's own, and repeat. One server can go by two paths, as in /tmp and /private/tmp on a Mac. */
+export const onServer = (s, started) => started.socket == null || s.socket == null || s.socket === started.socket || real(s.socket) === real(started.socket);
 const tmux = (socket, args, opts) => exec('tmux', socket ? ['-S', socket, ...args] : args, opts);
 
 /**
