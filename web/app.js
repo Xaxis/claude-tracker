@@ -73,8 +73,20 @@ function severity(pct, blocked) {
 /* --- tooltip -------------------------------------------------------------- */
 
 const tip = $('#tooltip');
-function showTip(html, x, y) {
-  tip.innerHTML = html;
+/** A title over rows of [label, value, { color, gap }]. Built, never parsed: what it says comes from transcripts and other machines. */
+function showTip(title, rows, x, y) {
+  tip.replaceChildren(el('div', 'tooltip-title', title), ...rows.map(([label, value, { color = null, gap = false } = {}]) => {
+    const row = el('div', 'tooltip-row'), name = el('span');
+    if (gap) row.style.marginTop = '4px';
+    if (color) {
+      const dot = el('span', 'dot');
+      dot.style.background = color;
+      name.append(dot, ' ');
+    }
+    name.append(label);
+    row.append(name, el('span', null, value));
+    return row;
+  }));
   tip.classList.add('show');
   tip.setAttribute('aria-hidden', 'false');
   const r = tip.getBoundingClientRect();
@@ -506,18 +518,15 @@ function renderDaily(rows) {
     // Invisible full-height hit target: easier to hover than a thin segment.
     const hit = svgEl('rect', {
       x: pad.left + i * band, y: pad.top, width: band, height: plotH,
-      fill: 'transparent', style: 'cursor:crosshair',
+      class: 'hit',
     });
     hit.addEventListener('mousemove', (ev) => {
-      const lines = stack.slice().reverse().map((n) =>
-        `<div class="tooltip-row"><span><span class="dot" style="background:${colorOf(n)}"></span> ${n}</span><span>${money(s.parts[n])}</span></div>`).join('');
-      showTip(
-        `<div class="tooltip-title">${dayOf(new Date(s.day + 'T00:00:00'))}</div>${lines}` +
-        `<div class="tooltip-row" style="margin-top:4px"><span>At API prices</span><span>${money(s.total)}</span></div>` +
-        (s.paid ? `<div class="tooltip-row"><span>Subscriptions</span><span>${money(s.paid)}</span></div>` : '') +
-        `<div class="tooltip-row"><span>Calls</span><span>${compact(s.events)}</span></div>`,
-        ev.clientX, ev.clientY,
-      );
+      showTip(dayOf(new Date(s.day + 'T00:00:00')), [
+        ...stack.slice().reverse().map((n) => [n, money(s.parts[n]), { color: colorOf(n) }]),
+        ['At API prices', money(s.total), { gap: true }],
+        ...(s.paid ? [['Subscriptions', money(s.paid)]] : []),
+        ['Calls', compact(s.events)],
+      ], ev.clientX, ev.clientY);
     });
     hit.addEventListener('mouseleave', hideTip);
     svg.append(hit);
@@ -630,13 +639,8 @@ function renderWindows(rows) {
     const sev = severity(pct, false);
     const fill = sev.key === 'accent' ? cssVar('--series-1') : cssVar(`--${sev.key}`);
     const rect = svgEl('rect', { x, y, width: barW, height: h, fill, rx: Math.min(4, h / 2) });
-    rect.addEventListener('mousemove', (ev) => showTip(
-      `<div class="tooltip-title">${dayOf(w.start)} ${timeOf(w.start)}</div>` +
-      `<div class="tooltip-row"><span>Used</span><span>${Math.round(w.percent)}%</span></div>` +
-      `<div class="tooltip-row"><span>Spend</span><span>${money(w.cost)}</span></div>` +
-      `<div class="tooltip-row"><span>Calls</span><span>${compact(w.events)}</span></div>`,
-      ev.clientX, ev.clientY,
-    ));
+    rect.addEventListener('mousemove', (ev) => showTip(`${dayOf(w.start)} ${timeOf(w.start)}`,
+      [['Used', `${Math.round(w.percent)}%`], ['Spend', money(w.cost)], ['Calls', compact(w.events)]], ev.clientX, ev.clientY));
     rect.addEventListener('mouseleave', hideTip);
     svg.append(rect);
   });
@@ -913,9 +917,6 @@ function boxRow(mark, job, detail, doing) {
 
 /* --- this machine ---------------------------------------------------------- */
 
-/** Names come from folders and command lines: never markup. */
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-
 /** Bytes as 812 MB, 4.7 GB, 1.8 TB. */
 function gb(n) {
   if (n == null) return '—';
@@ -1123,11 +1124,11 @@ function renderCoresNow(v, top, colorOf) {
     const seg = el('span');
     seg.style.width = `${(p.cores / total) * 100}%`;
     seg.style.background = p.color;
-    seg.addEventListener('mousemove', (ev) => showTip(
-      `<div class="tooltip-title">${esc(p.name)}</div>` +
-      `<div class="tooltip-row"><span>Cores</span><span>${coresOf(p.cores)} of ${v.cpu.cores}</span></div>` +
-      `<div class="tooltip-row"><span>Share of the machine</span><span>${Math.round((p.cores / v.cpu.cores) * 100)}%</span></div>` +
-      `<div class="tooltip-row"><span>Memory</span><span>${gb(p.mem)}</span></div>`, ev.clientX, ev.clientY));
+    seg.addEventListener('mousemove', (ev) => showTip(p.name, [
+      ['Cores', `${coresOf(p.cores)} of ${v.cpu.cores}`],
+      ['Share of the machine', `${Math.round((p.cores / v.cpu.cores) * 100)}%`],
+      ['Memory', gb(p.mem)],
+    ], ev.clientX, ev.clientY));
     seg.addEventListener('mouseleave', hideTip);
     bar.append(seg);
   }
@@ -1197,14 +1198,12 @@ function renderCoresHour(v, top, colorOf) {
         rx: isTop ? Math.min(3, drawH / 2) : 0 }));
       cursor -= h;
     });
-    const hit = svgEl('rect', { x: pad.left + i * band, y: pad.top, width: band, height: plotH, fill: 'transparent', style: 'cursor:crosshair' });
-    hit.addEventListener('mousemove', (ev) => {
-      const lines = stack.slice().reverse().map((n) =>
-        `<div class="tooltip-row"><span><span class="dot" style="background:${colorOf(n === 'Everything else' ? null : n)}"></span> ${esc(n)}</span><span>${coresOf(c.parts[n])}</span></div>`).join('');
-      showTip(`<div class="tooltip-title">${timeOf(c.t)}</div>${lines}` +
-        `<div class="tooltip-row" style="margin-top:4px"><span>Busy</span><span>${coresOf(c.busy)} of ${v.cpu.cores}</span></div>` +
-        `<div class="tooltip-row"><span>Threads wanting a CPU</span><span>${Math.round(c.demand)}</span></div>`, ev.clientX, ev.clientY);
-    });
+    const hit = svgEl('rect', { x: pad.left + i * band, y: pad.top, width: band, height: plotH, class: 'hit' });
+    hit.addEventListener('mousemove', (ev) => showTip(timeOf(c.t), [
+      ...stack.slice().reverse().map((n) => [n, coresOf(c.parts[n]), { color: colorOf(n === 'Everything else' ? null : n) }]),
+      ['Busy', `${coresOf(c.busy)} of ${v.cpu.cores}`, { gap: true }],
+      ['Threads wanting a CPU', Math.round(c.demand)],
+    ], ev.clientX, ev.clientY));
     hit.addEventListener('mouseleave', hideTip);
     svg.append(hit);
   }

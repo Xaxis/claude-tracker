@@ -41,6 +41,9 @@ const MIME = {
   '.json': 'application/json; charset=utf-8',
 };
 
+/** The page runs its own script and no other, whatever text gets into it. */
+const POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
 const clients = new Set();
 
 function sendJson(res, body, status = 200) {
@@ -103,6 +106,8 @@ function serveStatic(req, res, urlPath) {
     res.writeHead(200, {
       'content-type': MIME[path.extname(full)] ?? 'application/octet-stream',
       'cache-control': 'no-cache',
+      'content-security-policy': POLICY,
+      'x-content-type-options': 'nosniff',
     });
     res.end(buf);
   });
