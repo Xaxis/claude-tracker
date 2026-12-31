@@ -20,6 +20,7 @@ import { accountsCsv, exportFileName } from './export.js';
 import { startPanes } from './panes.js';
 import { startBridge, bridgeStatus, readConfig as slackConfig } from './bridge.js';
 import { startDirector, directorKey, ownerKey } from './director.js';
+import { startFallback } from './fallback.js';
 import { boardInTurn } from './board.js';
 import { machine, remoteMachines } from './replica.js';
 import { useLinks, onPanel, panelOf, ask, onBoxControl } from './fleet.js';
@@ -633,11 +634,20 @@ function startDriving({ sync, log }) {
     },
   });
 
-  director.attach(bridge);
+  const fallback = startFallback({
+    log, bridge, director: director.carry,
+    sessions: () => panes?.sessions() ?? null,
+    act: (op) => { if (!panes) throw new Error('not following the sessions here'); return panes.act(op); },
+    standing: () => ({ overview: overview(), live: liveSessions() }),
+    tell: send,
+    wake: () => want(),
+  });
+  bridge.onMove(fallback.answer);
+  director.attach(bridge, fallback);
 
   const tell = (msg) => { for (const l of watchers) l.send({ t: 'ctl', ...msg }); };
   function want() {
-    const needed = bridge.active || watchers.size > 0 || director.wanted();
+    const needed = bridge.active || watchers.size > 0 || director.wanted() || fallback.wanted();
     if (needed && !panes) {
       panes = startPanes({
         onFirst: (pane) => director.firstTyped(pane),
@@ -750,8 +760,8 @@ function startDriving({ sync, log }) {
 
   return {
     bridge, control, linked, director,
-    acting: () => acting > 0,
-    stop() { clearInterval(timer); panes?.stop(); bridge.stop(); director.stop(); },
+    acting: () => acting > 0 || fallback.acting(),
+    stop() { clearInterval(timer); fallback.stop(); panes?.stop(); bridge.stop(); director.stop(); },
   };
 }
 

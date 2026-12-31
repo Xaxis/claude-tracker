@@ -100,6 +100,7 @@ Run it from any directory once linked:
 | `claude-tracker sync` | which machines it syncs with, and how that is going |
 | `claude-tracker failover` | where sessions go when their account runs low |
 | `claude-tracker failover on` | switch accounts automatically when one runs low |
+| `claude-tracker fallback` | whether work goes on with another provider when every account is out (off until set) |
 | `claude-tracker pool add me@example.com` | sign an account into a spare, to switch to |
 | `claude-tracker pool add me@example.com --long` | the same with a year-long token, which every machine can share |
 | `claude-tracker pool import` | take another machine's year-long tokens, piped from its `pool tokens` |
@@ -463,6 +464,65 @@ the choice back). In the terminal dashboard the same settings are keys: `f`
 turns failover on or off, `t` steps through the accounts it can switch to, `+`
 and `-` move the threshold by 5 points, and `s` pressed twice switches now.
 Settings are per machine.
+
+### Going on with another provider
+
+Failover moves between accounts of one provider. When every one of them is out,
+a session waits for the first to reset. It can instead go on with another
+provider's agent, if you say so, for everything or for one project:
+
+```sh
+claude-tracker fallback ask --to <provider> --model <model>             # ask me first
+claude-tracker fallback auto my-app --to <provider> --model <model> --effort high --wait 120
+claude-tracker fallback off my-app                # this project waits, whatever the rest do
+claude-tracker fallback unset my-app              # what is set for the rest holds here again
+claude-tracker fallback                           # what is set, and what has moved
+```
+
+- **Off**, until you set it: nothing changes, and it waits.
+- **Ask**: one message in Slack with two buttons. No answer means it waits. With
+  no Slack, a notification says which command answers it.
+- **Auto**: it goes on by itself, and you are told.
+
+A project's own setting wins. It moves only when all of this holds:
+
+- its last turn stopped on the usage limit, and it has stood idle since;
+- every account it could switch to is out too, whether or not failover is on, for
+  longer than `--wait` (60 minutes unless changed). For a provider that does not
+  say when its limit resets, once it has already waited that long;
+- the other provider is signed in and may do the work. One that may only read,
+  as Codex is today, is refused when you set it;
+- you are not at it: nothing is typed in its input box, and no terminal showing
+  it was used in the last five minutes;
+- it runs in a tmux pane the tracker can type into.
+
+The first session is told to exit, and seen to have ended, before the next is
+started in the same folder. The next is told what was asked, how far it got, the
+state of git, and its task on the board, which the tracker puts together from the
+transcript with what looks like a key taken out. If the first does not end,
+nothing else is started. If the next does not start, you are told, with the
+command that goes on with the first; `fallback move <id>` tries it again. Work
+moves once: one that took over and runs out too waits. Nothing moves back by
+itself, and new work starts where it is asked to.
+
+A session on a profile given to the director counts only the director's own
+accounts, never yours, and goes on as the director's.
+
+Not built: switching between several accounts of a provider other than Claude,
+which counts as having the one it runs on; and trying the other provider before
+Claude's own spare accounts.
+
+For a dashboard, on the director's API (below):
+
+| | |
+|---|---|
+| `GET /api/director/fallback` | `{ settings: { overall, projects }, moves, machine }`: the latest 100, each with its `status` (`asked`, `waits`, `stopping`, `starting`, `moved`, `failed`, `over`), `why`, `from` and `to` |
+| `POST /api/director/fallback` | `{ project?, mode, provider, model, effort?, waitMin? }`, with your key only. `mode`: `off`, `ask`, `auto`, or `null` to take a project's own away |
+| `POST /api/director/fallback/<id>` | `{ move: true }` or `{ move: false }`: your answer, with your key only. `true` also tries a failed one again |
+
+Each change of a move is a `fallback` event on its first session.
+`test/fixtures/fallback-api.json` holds examples, recorded from a real run.
+Settings are per machine, in `~/.claude/tracker/fallback.json`.
 
 ### Driving sessions from Slack
 
@@ -1354,7 +1414,9 @@ holding your own key (`~/.claude/tracker/owner.key`, also readable only by you)
 can drive any session here, as you. The web server binds
 to `127.0.0.1` only, and the index lives in `~/.claude/tracker/`. A sync
 connection reaches it only through `sync serve`, which has to show a token kept
-in a file only you can read.
+in a file only you can read. If you have work go on with another provider
+(`claude-tracker fallback`), what that session was asked and answered goes to that
+provider with it.
 
 ## Development
 
@@ -1387,6 +1449,8 @@ depend on your own usage history.
 | `src/replica.js` | what syncing copies between machines, and how it merges |
 | `src/sync.js` | the sync connection: ssh, the relay, the protocol |
 | `src/failover.js` | which account a profile switches to when its own runs low, and when |
+| `src/fallback.js` | whether a session with every account out goes on with another provider, and moving it |
+| `src/handoff.js` | what the one that takes over is told |
 | `src/panes.js` | the sessions in tmux panes: what each says, and typing into it safely |
 | `src/outcomes.js` | the outcome log: the child that keeps it read, and what the API gives of it |
 | `src/outcomes-read.js` | that child: one pass over the transcripts and git |

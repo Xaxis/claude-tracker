@@ -504,6 +504,15 @@ export default {
       },
     },
 
+    // A call refused for coming too fast is a rate_limit too, but says nothing of a plan's limit.
+    limited: (f) => f.kind === 'rate_limit' && f.resetsAt > 0,
+    async pool(id, standing, now) {
+      const { poolOut } = await import('../failover.js');   // not above: it reads the providers itself
+      const dir = standing.live.find((s) => !s.machine && s.sessionId === id)?.profileDir;
+      return dir ? poolOut(dir, standing, now) : { out: false, until: null };
+    },
+    resume: (id) => `claude --resume ${id}`,
+
     account,
     answerIn: (profile) => `run \`CLAUDE_CONFIG_DIR=${tilde(profile)} claude\` in that folder, or in the git repo it is a worktree of, since trusting a repo trusts its worktrees`,
   },

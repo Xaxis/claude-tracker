@@ -81,7 +81,7 @@ trust_level = "trusted"
   fs.writeFileSync(path.join(data, 'slack.json'), JSON.stringify({ botToken: 'xoxb-test', appToken: 'xapp-test', team: 'T1', url: 'https://test.slack.com/', owner: 'U1', channel: 'C1' }), { mode: 0o600 });
   env = {
     ...env0, PATH: `${path.dirname(codex)}:${env0.PATH}`, HOME: home, SHELL: '/bin/sh', TMUX_TMPDIR: path.join(root, 'tmux-tmp'), CLAUDE_TRACKER_DIR: data, CLAUDE_TRACKER_NOTIFY: '0', NO_COLOR: '1',
-    CLAUDE_TRACKER_SLACK_API: slack.api, CLAUDE_TRACKER_PANES_MS: '250', CLAUDE_TRACKER_DIRECTOR_LAUNCH_S: '10,30',
+    CLAUDE_TRACKER_SLACK_API: slack.api, CLAUDE_TRACKER_PANES_MS: '250', CLAUDE_TRACKER_DIRECTOR_LAUNCH_S: '10,30', CLAUDE_TRACKER_FALLBACK_S: '0.5,1',
     CLAUDE_TRACKER_LAUNCH: `'${claude}' '${path.join(FAKES, 'claude.js')}' '${prof}' "$('${process.execPath}' -p 'crypto.randomUUID()')" "$PWD"`,
     BOX_GPU_DIR: path.join(home, 'box-gpu'), BOX_HEAVY_DIR: path.join(home, 'box-heavy'), BOX_GPU_STATE: path.join(home, 'gpu-state'),
   };
@@ -165,7 +165,7 @@ test('several lines are one message, a draft is cleared first, and it is stopped
   await until('stopped', async () => (await turnsOf(t.id)).at(-1).interrupted);
   await until('idle', async () => await state(t.id) === 'idle');
   await type(t.id, 'LIMIT');
-  assert.deepEqual((await answered(t.id, 'LIMIT')).error, { kind: 'rate_limit' });
+  assert.deepEqual((await answered(t.id, 'LIMIT')).error, { kind: 'rate_limit', limit: true });
 });
 
 test('its commands are typed in its words; cleared, it is the new conversation', { skip, timeout: 60_000 }, async () => {
@@ -212,6 +212,18 @@ test('one begun by hand that asks: its question, its choices, and what is typed 
 test('started to read only, it has no question first about a folder it has not seen', { skip, timeout: 60_000 }, async () => {
   const r = await ok('owner', 'POST', '/sessions', { cwd: work('new'), provider: 'codex', name: 'new', prompt: 'hello there' });
   assert.equal((await answered(r.id, 'hello there')).answer, 'echo: hello there');
+});
+
+test('it is never the one to take over work, as it can write nothing; out of usage itself, its work goes on with Claude', { skip, timeout: 90_000 }, async () => {
+  const no = await call('owner', 'POST', '/fallback', { mode: 'auto', provider: 'codex', model: 'gpt-6-luna' });
+  assert.equal(no.status, 409);
+  assert.match(no.body.error, /^Codex can't take over work: /);
+  const { id } = await ok('owner', 'POST', '/sessions', { cwd: work('spent'), provider: 'codex', name: 'spent', prompt: 'LIMIT' });
+  assert.equal((await answered(id, 'LIMIT')).error.limit, true);
+  await ok('owner', 'POST', '/fallback', { project: 'spent', mode: 'auto', provider: 'claude-code', model: 'opus', waitMin: 0 });
+  const m = await until('it moved', async () => { const x = (await ok('owner', 'GET', '/fallback')).moves.find((y) => y.from.session === id); return x?.status === 'moved' && x; });
+  const now = (await ok('owner', 'GET', '/sessions')).sessions.filter((s) => s.cwd === work('spent'));
+  assert.deepEqual(now.map((s) => [s.id, s.provider]), [[m.to.session, 'claude-code']]);
 });
 
 test('it is told to quit in its own words, and the Claude beside it goes on', { skip, timeout: 60_000 }, async () => {

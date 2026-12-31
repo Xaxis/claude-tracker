@@ -12,7 +12,10 @@ import crypto from 'node:crypto';
  *
  *   ask …   asks before it answers: a allows, d denies, Ctrl-G leaves it
  *   slow …  works for 30s (Ctrl-G stops it)
+ *   limit … stops, its account used up
  *   :quit   quits
+ *
+ * With a .pal-dies file in its folder it ends before it is ready.
  *
  * Esc does nothing in it, and Ctrl-C quits at once, so a test can tell if either
  * was sent in place of its own key.
@@ -24,6 +27,8 @@ const care = process.argv[process.argv.indexOf('--care') + 1 || Infinity];
 const running = path.join(home, 'running', `${id}.txt`);
 const talk = path.join(home, 'talks', `${id}.ndjson`);
 for (const f of [running, talk]) fs.mkdirSync(path.dirname(f), { recursive: true });
+
+if (fs.existsSync('.pal-dies')) { console.log('Pal: no licence'); process.exit(1); }
 
 let state = 'ready', input = '', timer = null, shown = [];
 const record = (who, what, extra = {}) => fs.appendFileSync(talk, `${JSON.stringify({ t: Math.floor(Date.now() / 1000), who, what, ...extra })}\n`);
@@ -47,7 +52,8 @@ function submit(text) {
   now('thinking');
   timer = setTimeout(() => {
     record('tool', 'make');
-    if (text.startsWith('ask')) now('asking');
+    if (text.startsWith('limit')) { record('out', 'no more today'); now('ready'); }
+    else if (text.startsWith('ask')) now('asking');
     else answer(`you said ${text}`);
   }, text.startsWith('slow') ? 30_000 : 300);
 }

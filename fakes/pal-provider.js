@@ -47,6 +47,7 @@ DRIVEN.push({
         state.turnTools++;
         return [];
       }
+      if (e.who === 'out') { const did = state.tools; state.tools = []; return [{ kind: 'text', text: e.what, tools: did, failure: { kind: 'used up' }, ...record(e) }]; }
       const tools = state.tools;
       state.tools = [];
       state.said = e.what;
@@ -68,6 +69,7 @@ DRIVEN.push({
       if (skipPermissions) throw new Error('Pal always asks');
       return `${process.env.PAL_LAUNCH}${model ? ` -m ${model}` : ''}${effort ? ` --care ${effort}` : ''}`;
     },
+    limited: (f) => f.kind === 'used up',
     command: (name) => (name === 'exit' ? ':quit' : null),
   },
 });

@@ -1258,6 +1258,7 @@ ${c.bold}claude-tracker${c.reset} — local usage and rate-limit tracking for Cl
         ${c.dim}switch [--to <email>]${c.reset}     switch now
         ${c.dim}prefer <email>|auto${c.reset}       which account it switches to
   ${c.bold}pool${c.reset} [list]|add <email>        spare sign-ins on this machine, to switch to
+  ${c.bold}fallback${c.reset} [ask|auto|off]        go on with another provider once every account is out; off until set
   ${c.bold}board${c.reset} [<project>]|on|off|claude   tasks, results and messages its sessions share; off until turned on
   ${c.bold}slack${c.reset} setup                   drive every session from Slack: a thread each
   ${c.bold}slack${c.reset} [status]|pair|on|off|remove|manifest
@@ -1315,6 +1316,7 @@ export async function runCli(argv) {
       case 'update': await cmdUpdate(rest[1] ?? 'status'); break;
       case 'sync': await cmdSync(rest[1] ?? 'status', rest.slice(2), flags); break;
       case 'failover': await refresh({ quiet: true }); await cmdFailover(rest[1] ?? 'status', rest.slice(2), flags); break;
+      case 'fallback': await (await import('./fallback-client.js')).runFallback(rest.slice(1), flags); break;
       case 'pool': await cmdPool(rest[1] ?? 'list', rest.slice(2), flags); break;
       case 'slack': await cmdSlack(rest[1] ?? 'status', flags); break;
       case 'models': await refresh({ quiet: true }); cmdModels(Number(flags.days ?? 30)); break;

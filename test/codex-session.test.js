@@ -93,7 +93,8 @@ test('a rollout reads as the conversation, without what no person typed', () => 
   assert.deepEqual(all.map((i) => [i.kind, i.text]), [['prompt', 'tidy up'], ['midturn', 'and the docs'], ['text', 'done'], ['prompt', 'more'],
     ['note', 'interrupted'], ['prompt', 'again'], ['text', 'You have hit your usage limit.']]);
   assert.deepEqual(all[2].tools.map((t) => [t.verb, t.what]), [['ran', 'make clean'], ['edited', 'a.js, /other/b.js']]);
-  assert.deepEqual(all.at(-1).failure, { kind: 'rate_limit' });
+  assert.deepEqual(all.at(-1).failure, { kind: 'rate_limit', limit: true });
+  assert.ok(codex.limited(all.at(-1).failure) && !codex.limited({ kind: 'rate_limit' }), 'a used-up account, not a call refused in passing');
   assert.equal(state.title, 'tidy up');
   const refused = codex.read(line('event_msg', { type: 'task_complete', turn_id: 'd', error: { message: 'no', codex_error_info: { http_connection_failed: { http_status_code: 401 } } } }), {});
   assert.deepEqual(refused[0].failure, { kind: 'authentication_failed' });

@@ -392,6 +392,36 @@ export function runFailover(ov, live, now = Date.now()) {
   return made;
 }
 
+/**
+ * Whether every account a profile's sessions could go on with is out, and when
+ * the first is back (null: not known). Read by fallback.js; it decides nothing
+ * here. An account with room in a spare is one to go on with whether or not
+ * failover is on. A director's profile is never moved onto the owner's
+ * accounts, so what counts there is the director's own, every one.
+ */
+export function poolOut(dir, { overview: ov, live }, now = Date.now()) {
+  const real = (d) => { try { return fs.realpathSync(d); } catch { return d; } };
+  const own = [...new Set(directorProfiles().map(real))];
+  if (own.includes(real(dir))) {
+    const each = own.map((d) => ownState(d, 0, now));
+    return each.every((x) => x?.out) ? { out: true, until: Math.min(...each.map((x) => x.until)) } : { out: false, until: null };
+  }
+  const held = spares();
+  const e = plan(ov, live, failoverSettings(), now, held).entries.find((x) => x.dir === dir);
+  if (!e?.out || e.tries.length) return { out: false, until: null };
+  const accounts = new Map(ov.accounts.map((a) => [a.accountUuid, a]));
+  const back = [e.freesAt];
+  for (const [id, until] of spent(now)) if (id === e.account || held.some((s) => s.accountUuid === id)) back.push(until);
+  for (const s of held) {
+    const a = accounts.get(s.accountUuid);
+    if (!a || s.accountUuid === e.account) continue;
+    // Out, or with too little left to be worth going to: then its fullest window's end.
+    back.push(a.available.now ? Math.max(0, ...a.limits.filter((l) => CORE.includes(l.type) && l.active && 100 - l.percent <= LEFTOVER).map((l) => l.end ?? 0)) : a.available.at);
+  }
+  const ahead = back.filter((t) => t > now);
+  return { out: true, until: ahead.length ? Math.min(...ahead) : null };
+}
+
 /* --- long-lived tokens -------------------------------------------------------- */
 
 /** How long a token from `claude setup-token` lasts. */

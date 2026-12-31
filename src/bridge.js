@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { DATA_DIR, ensureDataDir } from './paths.js';
 import { db, getMeta, setMeta } from './db.js';
-import { parseKeys } from './panes.js';
+import { onServer, parseKeys } from './panes.js';
 import { DRIVEN, driverOf, whoIs } from './providers/index.js';
 import { call, queue, socketMode, toMrkdwn, split, readMessage, escape, FATAL } from './slack.js';
 
@@ -121,6 +121,7 @@ export function parseControl(text) {
 export function startBridge({ info = () => null, usage = () => '', here = 'this machine', forward = () => false, log = () => {}, director = null } = {}) {
   let cfg = null, api = null, sock = null, cfgStamp = null;
   let status = { state: 'off' };
+  let answerMove = null;        // what the owner says to a question about going on with another provider (fallback.js)
   const machines = new Map();   // '' (here) or machine id -> { id, name, act, online, own }
   const live = new Map();       // `${machine}/${sessionId}` -> per-session state
   const byThread = new Map();   // `${channel}/${ts}` -> key
@@ -957,7 +958,7 @@ export function startBridge({ info = () => null, usage = () => '', here = 'this 
     try { r = await mach.act({ op: 'launch', ...(provider ? { provider } : {}), dir: m[2], prompt: m[3] }); } catch (err) { return say(`:x: ${escape(err.message)}`); }
     const started = await say(`:rocket: Starting ${whoIs(r.provider)} in \`${escape(tilde(r.dir))}\`${mach.id ? ` on ${escape(mach.name)}` : ''} - tmux session \`${escape(r.tmux)}\`. Its thread appears when it is up${m[3].trim() ? ', and your message is typed in then' : ''}.`);
     // Until it registers, the pane may show a first dialog - trusting the folder.
-    const watch = { match: (x) => (x.machine ?? '') === machine && x.s.pane === r.pane, found: (x) => {
+    const watch = { match: (x) => (x.machine ?? '') === machine && x.s.pane === r.pane && onServer(x.s, r), found: (x) => {
       watch.done = true;
       launches.splice(launches.indexOf(watch), 1);
       const l = link(x.thread.channel, x.thread.ts);
@@ -1222,6 +1223,13 @@ export function startBridge({ info = () => null, usage = () => '', here = 'this 
       } catch (err) { await post(channel, thread, `:x: ${escape(err.message)}`, {}, 0); }
       return;
     }
+    if (kind === 'ct:move') {
+      try { await answerMove(v.f, v.y); } catch (err) {
+        if (err.status === 404 && !forwarded && forward('interactive', payload)) return;
+        await post(channel, thread, `:x: ${escape(err.message)}`, {}, 0);
+      }
+      return;
+    }
     if (kind === 'ct:dir') {
       const row = director && payload.message?.ts ? dq.get.get(payload.message.ts) : null;
       const c = row?.choices ? JSON.parse(row.choices).find((o) => o.key === v.c) : null;
@@ -1379,6 +1387,20 @@ export function startBridge({ info = () => null, usage = () => '', here = 'this 
       post(cfg.channel, null, `:bell: *${escape(title)}*\n${escape(text)}`).then(toppled, () => {});
     },
     status: () => ({ ...status, threads: cfg?.channel ? q.count.get(cfg.channel).n : 0, backlog: api?.backlog ?? 0 }),
+    onMove(fn) { answerMove = fn; },
+    /** Ask whether a session out of usage goes on with another provider: where it was asked, or null with no Slack to ask in. */
+    async askMove(id, text, who) {
+      if (!ready()) return null;
+      const say = `${mention()} ${escape(text)}`;
+      const press = (label, y, style) => ({ type: 'button', text: { type: 'plain_text', text: label.slice(0, 75), emoji: true }, action_id: `ct:move:${crypto.randomBytes(3).toString('hex')}`, value: JSON.stringify({ f: id, y }), ...(style ? { style } : {}) });
+      const r = await post(cfg.channel, null, say, { blocks: [{ type: 'section', text: { type: 'mrkdwn', text: say } }, { type: 'actions', elements: [press(`Go on with ${who}`, true, 'primary'), press('Let it wait', false)] }] }, 0);
+      toppled();
+      return { channel: r.channel, ts: r.ts };
+    },
+    /** What became of it, in place of the question and its buttons. */
+    async settleMove({ channel, ts }, text) {
+      if (ready()) await send('chat.update', { channel, ts, text: escape(text), blocks: sections(text) }, { priority: 0, key: `move:${ts}` });
+    },
     /* The director's way in: see director.js. */
     directorReady: () => ready() && !!machines.get('')?.online,
     threadOf(id, machine = null) { const x = live.get(keyOf(machine, id)); return x?.thread ? link(x.thread.channel, x.thread.ts) : null; },

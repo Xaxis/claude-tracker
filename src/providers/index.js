@@ -107,6 +107,13 @@ export const providerLabel = (id) => providerOf(id)?.label ?? id;
  *   account(name, { envFile, profile }) optional: the environment a session on a set-up account
  *                           starts with; throws, saying what to do, until the account is ready
  *   answerIn(profile)       with `account`: how the owner answers a first question there
+ *   limited(failure)        whether a turn's `failure` says its account is used up until its limit
+ *                           resets, not that a call was refused in passing; `failure.resetsAt`, in
+ *                           ms, when it says until when
+ *   pool(id, { overview, live }, now) optional: a promise of { out, until }: whether every account
+ *                           this session could go on with is out, and when the first is back, null
+ *                           when not known. Without it, the one it ran on is all it has
+ *   resume(id)              optional: the command line a person goes on with an ended session by
  */
 export const DRIVEN = [claude, ...PROVIDERS].filter((p) => p.session);
 

@@ -48,6 +48,8 @@ function exec(cmd, args, { input, timeout = 5000, maxBuffer = 4 << 20 } = {}) {
   });
 }
 
+/** Whether a session runs on the tmux server something was started on: pane ids are each server's own, and repeat. */
+export const onServer = (s, started) => started.socket == null || s.socket == null || s.socket === started.socket;
 const tmux = (socket, args, opts) => exec('tmux', socket ? ['-S', socket, ...args] : args, opts);
 
 /**
@@ -514,7 +516,7 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
       live.clear();
       for (const [pid, s] of now) live.set(pid, s);
       for (const [pane, l] of launched) {
-        const s = [...live.values()].find((x) => x.pane === pane);
+        const s = [...live.values()].find((x) => x.pane === pane && onServer(x, l));
         if (s?.controllable && s.status === 'idle') {
           launched.delete(pane);
           onFirst(pane);
@@ -610,6 +612,27 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
     return { cleared, sent: await boxEmpties(s) };
   }
 
+  // A terminal on it touched this lately: someone may be reading what it says, about to answer.
+  const AWAY_MS = 5 * 60_000;
+  /** Whether someone may be at it: something in its input box, or a terminal showing it used in the last minutes. */
+  async function used(s) {
+    if (agentOf(s).inputBox(await capture(s, true))?.text) return true;
+    const at = (await tmux(s.socket, ['list-clients', '-t', `=${s.tmux}`, '-F', '#{client_activity}'])).split('\n').map(Number);
+    return at.some((t) => t && Date.now() - t * 1000 < AWAY_MS);
+  }
+
+  /** Tell a session to exit, in its own words, unless someone is at it. One that offers something at its limit is left with no answer first. */
+  async function end(s, text) {
+    if (await used(s)) throw new Error('someone is typing in it');
+    if (!agentOf(s).inputBox(await capture(s, true))) {
+      await send(s, parseKeys(agentOf(s).interruptKeys));
+      await sleep(500);
+      s = await check(s.sessionId);
+      if (!agentOf(s).inputBox(await capture(s, true))) throw new Error('it shows no input box to tell it to exit in');
+    }
+    return type(s, text);
+  }
+
   /**
    * Sent once its input box is empty. Claude Code can take a while to draw
    * that: one using 3 GB had taken a message but still showed it in its
@@ -645,19 +668,20 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
     let typed = agent.start({ model, effort, skipPermissions, dir: full, ...(agent.board && isOn(projectOf(fs.realpathSync(full))) ? { board: true } : {}) });
     if (env && Object.keys(env).length) typed = withEnv(env, typed);
     // On the tmux server the sessions here already use.
-    const socket = on !== undefined ? on : [...live.values()].find((s) => s.pane)?.socket ?? null;
+    let socket = on !== undefined ? on : [...live.values()].find((s) => s.pane)?.socket ?? null;
     let names = new Set();
     try { names = new Set((await tmux(socket, ['list-sessions', '-F', '#{session_name}'])).split('\n')); } catch { /* no server yet */ }
     const base = String(wanted ?? path.basename(full)).replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 40) || agent.program;
     let name = base;
     for (let i = 2; names.has(name); i++) name = `${base}-${i}`;
-    const pane = (await tmux(socket, ['new-session', '-d', '-s', name, '-c', full, '-P', '-F', '#{pane_id}',
+    const [pane, at] = (await tmux(socket, ['new-session', '-d', '-s', name, '-c', full, '-P', '-F', '#{pane_id} #{socket_path}',
       // Marked in the same breath, so one started just as the tracker stopped is known when it is back.
-      ...(tag ? [';', 'set-option', '-t', `=${name}:`, '@ct_start', tag] : [])])).trim();
+      ...(tag ? [';', 'set-option', '-t', `=${name}:`, '@ct_start', tag] : [])])).trim().split(/ (.*)/);
+    socket ??= at || null;   // the default server, by the path its sessions name it by
     await sleep(300);
     await literal(socket, pane, typed);
     await tmux(socket, ['send-keys', '-t', pane, 'Enter']);
-    if (prompt?.trim()) launched.set(pane, { prompt, at: Date.now() });
+    if (prompt?.trim()) launched.set(pane, { prompt, socket, at: Date.now() });
     made.set(pane, { at: Date.now(), provider: id });
     for (const [p, m] of made) if (Date.now() - m.at > 15 * 60_000) made.delete(p);
     return { provider: id, tmux: name, pane, socket, dir: full };
@@ -749,7 +773,7 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
       // One started before the tracker was, taken up again as if this had made it.
       if (op.op === 'adopt') {
         made.set(op.pane, { at: op.at, provider: op.provider });
-        if (op.prompt) launched.set(op.pane, { prompt: op.prompt, at: Date.now() });
+        if (op.prompt) launched.set(op.pane, { prompt: op.prompt, socket: op.socket, at: Date.now() });
         return {};
       }
       if (op.op === 'early') {
@@ -766,6 +790,8 @@ export function startPanes({ onSessions = () => {}, onItems = () => {}, onFirst 
           const { text, skipped } = attach(op.text, op.files);
           return { ...(await type(s, text)), typed: text, skipped };
         }
+        case 'used': return { used: await used(s) };
+        case 'end': return end(s, op.text);
         case 'keys': {
           const keys = parseKeys(op.keys);
           await send(s, keys);

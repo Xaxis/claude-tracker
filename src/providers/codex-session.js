@@ -148,7 +148,7 @@ function toolOf(item, cwd) {
 const FAILURES = { usage_limit_exceeded: 'rate_limit', rate_limit_exceeded: 'rate_limit', unauthorized: 'authentication_failed', server_overloaded: 'server_error' };
 function failureOf(error) {
   const info = error.codex_error_info;
-  if (typeof info === 'string') return { kind: FAILURES[info] ?? info };
+  if (typeof info === 'string') return { kind: FAILURES[info] ?? info, ...(info === 'usage_limit_exceeded' ? { limit: true } : {}) };
   const [[kind, more] = ['error']] = Object.entries(info ?? {});
   const http = more?.http_status_code;
   return { kind: http === 401 ? 'authentication_failed' : http === 429 ? 'rate_limit' : http >= 500 ? 'server_error' : kind };
@@ -379,5 +379,7 @@ export const codexSession = (isSession) => ({
     if (free.length) throw new Error(`Codex would not only read there: rules saved in ${free.map(tilde).join(', ')} let commands out of its sandbox. Take out those that allow`);
     return `codex --no-daemon -s read-only -a never -c check_for_update_on_startup=false${model ? ` -m ${model}` : ''}${effort ? ` -c model_reasoning_effort=${effort}` : ''}`;
   },
+  limited: (f) => !!f.limit,   // which it says apart from a call refused in passing
+  resume: (id) => `codex resume ${id}`,
   command: (name, arg = '') => (COMMANDS[name] ? `/${COMMANDS[name]}${arg ? ` ${arg}` : ''}` : null),
 });

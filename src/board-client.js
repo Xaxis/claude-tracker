@@ -38,21 +38,25 @@ function sessionHere() {
   }
   return process.env.CLAUDE_CODE_SESSION_ID || null;
 }
-const inClaude = () => !!(process.env.CLAUDECODE || sessionHere());
+export const inClaude = () => !!(process.env.CLAUDECODE || sessionHere());
 
-async function ask(op, body = {}, { session = sessionHere(), ms = 45_000 } = {}) {
+/** Ask the tracker running here, with the owner's key or a session's. */
+export async function askHere(key, method, p, body, { ms = 45_000, headers = {}, none = 'claude-tracker is not running here' } = {}) {
   const port = (() => { try { return JSON.parse(read('server.json')).port; } catch { return null; } })();
-  const key = read(session ? 'board.key' : 'owner.key');
-  if (!port || !key) throw new Error(session && port ? 'no board is on: the owner turns it on for a project' : 'claude-tracker is not running here');
+  const secret = read(`${key}.key`);
+  if (!port || !secret) throw new Error(port ? none : 'claude-tracker is not running here');
   let r;
   try {
-    r = await fetch(`http://127.0.0.1:${port}/api/director/board/${op}`, { method: 'POST', signal: AbortSignal.timeout(ms),
-      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', ...(session ? { 'x-session': session } : {}) }, body: JSON.stringify(body) });
-  } catch (err) { throw new Error(err.name === 'TimeoutError' ? 'the tracker did not answer in time: look at the task before trying again' : 'claude-tracker is not running here'); }
+    r = await fetch(`http://127.0.0.1:${port}/api/director/${p}`, { method, signal: AbortSignal.timeout(ms),
+      headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json', ...headers }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  } catch (err) { throw new Error(err.name === 'TimeoutError' ? 'the tracker did not answer in time: look at how it stands before trying again' : 'claude-tracker is not running here'); }
   const out = await r.json();
   if (!r.ok) throw new Error(out.error ?? `refused (${r.status})`);
   return out;
 }
+
+const ask = (op, body = {}, { session = sessionHere(), ms } = {}) => askHere(session ? 'board' : 'owner', 'POST', `board/${op}`, body,
+  { ms, headers: session ? { 'x-session': session } : {}, none: session ? 'no board is on: the owner turns it on for a project' : undefined });
 
 const head = () => { try { return execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return null; } };
 

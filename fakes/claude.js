@@ -15,6 +15,7 @@ import path from 'node:path';
  *   STEPS …  a turn of several remarks and tool calls, a long write-up, and an answer
  *   CONTEXT n  answers as a call that carried n tokens of context, with its usage, as Claude Code records each call
  *   LIMIT …  stops on the plan's usage limit, as Claude Code records it: an error of its own, never sent to the API
+ *   LIMIT n  the same, back in n seconds from now
  *   CRASH …  fails, and exits as it does
  *   /exit   quits
  *
@@ -133,7 +134,7 @@ function submit(text) {
     timer = setTimeout(() => {
       write({
         type: 'assistant', isApiErrorMessage: true, error: 'rate_limit', apiError: 'usage_limit_reached',
-        quotaLimits: { status: 'rejected', resetsAt: 1795111200, rateLimitType: 'five_hour' },
+        quotaLimits: { status: 'rejected', resetsAt: Number(text.split(/\s+/)[1]) ? Math.floor(Date.now() / 1000) + Number(text.split(/\s+/)[1]) : 1795111200, rateLimitType: 'five_hour' },
         message: { model: '<synthetic>', content: [{ type: 'text', text: "You've hit your limit · resets 3pm" }] },
       });
       setStatus('idle');

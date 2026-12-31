@@ -1,0 +1,236 @@
+{
+  "never set": {
+    "key": "director",
+    "method": "GET",
+    "path": "/api/director/fallback",
+    "status": 200,
+    "response": {
+      "settings": {
+        "overall": {
+          "mode": "off",
+          "provider": null,
+          "model": null,
+          "effort": null,
+          "waitMin": 60
+        },
+        "projects": {}
+      },
+      "moves": [],
+      "machine": {
+        "id": "6d6db7d04bf6",
+        "name": "box",
+        "here": true
+      }
+    }
+  },
+  "refused: the director sets it": {
+    "key": "director",
+    "method": "POST",
+    "path": "/api/director/fallback",
+    "body": {
+      "mode": "auto",
+      "provider": "pal",
+      "model": "large",
+      "effort": "great"
+    },
+    "status": 403,
+    "response": {
+      "error": "only the owner says whether work goes on with another provider"
+    }
+  },
+  "refused: one that may only read": {
+    "key": "owner",
+    "method": "POST",
+    "path": "/api/director/fallback",
+    "body": {
+      "mode": "auto",
+      "provider": "codex",
+      "model": "gpt-a"
+    },
+    "status": 409,
+    "response": {
+      "error": "Codex can't take over work: nothing yet stops a Codex started here from running what must not be run, so it may read and not write"
+    }
+  },
+  "set overall": {
+    "key": "owner",
+    "method": "POST",
+    "path": "/api/director/fallback",
+    "body": {
+      "mode": "ask",
+      "provider": "pal",
+      "model": "large",
+      "effort": "great"
+    },
+    "status": 200,
+    "response": {
+      "settings": {
+        "overall": {
+          "mode": "ask",
+          "provider": "pal",
+          "model": "large",
+          "effort": "great",
+          "waitMin": 60
+        },
+        "projects": {}
+      }
+    }
+  },
+  "one asked about": {
+    "key": "director",
+    "method": "GET",
+    "path": "/api/director/fallback",
+    "status": 200,
+    "response": {
+      "settings": {
+        "overall": {
+          "mode": "ask",
+          "provider": "pal",
+          "model": "large",
+          "effort": "great",
+          "waitMin": 60
+        },
+        "projects": {}
+      },
+      "moves": [
+        {
+          "id": "69636f1dc61a",
+          "at": 1798733894423,
+          "changed": 1798733894439,
+          "project": "alpha",
+          "cwd": "/home/you/work/alpha",
+          "status": "asked",
+          "why": null,
+          "mode": "ask",
+          "until": 1798741089000,
+          "owner": "owner",
+          "from": {
+            "provider": "claude-code",
+            "session": "3c652054-de0e-49ab-afe6-210c2acd4f73",
+            "tmux": "alpha"
+          },
+          "to": {
+            "provider": "pal",
+            "model": "large",
+            "effort": "great",
+            "session": null,
+            "tmux": null
+          }
+        }
+      ],
+      "machine": {
+        "id": "6d6db7d04bf6",
+        "name": "box",
+        "here": true
+      }
+    }
+  },
+  "refused: the director answers": {
+    "key": "director",
+    "method": "POST",
+    "path": "/api/director/fallback/69636f1dc61a",
+    "body": {
+      "move": true
+    },
+    "status": 403,
+    "response": {
+      "error": "only the owner says whether work goes on with another provider"
+    }
+  },
+  "answer: move": {
+    "key": "owner",
+    "method": "POST",
+    "path": "/api/director/fallback/69636f1dc61a",
+    "body": {
+      "move": true
+    },
+    "status": 200,
+    "response": {
+      "move": {
+        "id": "69636f1dc61a",
+        "at": 1798733894423,
+        "changed": 1798733902742,
+        "project": "alpha",
+        "cwd": "/home/you/work/alpha",
+        "status": "stopping",
+        "why": null,
+        "mode": "ask",
+        "until": 1798741089000,
+        "owner": "owner",
+        "from": {
+          "provider": "claude-code",
+          "session": "3c652054-de0e-49ab-afe6-210c2acd4f73",
+          "tmux": "alpha"
+        },
+        "to": {
+          "provider": "pal",
+          "model": "large",
+          "effort": "great",
+          "session": null,
+          "tmux": null
+        }
+      }
+    }
+  },
+  "one moved": {
+    "key": "owner",
+    "method": "GET",
+    "path": "/api/director/fallback",
+    "status": 200,
+    "response": {
+      "settings": {
+        "overall": {
+          "mode": "ask",
+          "provider": "pal",
+          "model": "large",
+          "effort": "great",
+          "waitMin": 60
+        },
+        "projects": {}
+      },
+      "moves": [
+        {
+          "id": "69636f1dc61a",
+          "at": 1798733894423,
+          "changed": 1798733908171,
+          "project": "alpha",
+          "cwd": "/home/you/work/alpha",
+          "status": "moved",
+          "why": null,
+          "mode": "ask",
+          "until": 1798741089000,
+          "owner": "owner",
+          "from": {
+            "provider": "claude-code",
+            "session": "3c652054-de0e-49ab-afe6-210c2acd4f73",
+            "tmux": "alpha"
+          },
+          "to": {
+            "provider": "pal",
+            "model": "large",
+            "effort": "great",
+            "session": "pal-333dedd6fb0f",
+            "tmux": "alpha-2"
+          }
+        }
+      ],
+      "machine": {
+        "id": "6d6db7d04bf6",
+        "name": "box",
+        "here": true
+      }
+    }
+  },
+  "refused: answered already": {
+    "key": "owner",
+    "method": "POST",
+    "path": "/api/director/fallback/69636f1dc61a",
+    "body": {
+      "move": true
+    },
+    "status": 409,
+    "response": {
+      "error": "Claude in alpha ran out of usage until Dec 31, 9:18 AM, so Pal (large, great) went on with it, in tmux session alpha-2."
+    }
+  }
+}

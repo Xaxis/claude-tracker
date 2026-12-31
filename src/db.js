@@ -540,6 +540,33 @@ CREATE TABLE IF NOT EXISTS board_reads (
   PRIMARY KEY (entry, session)
 );
 
+-- Work that went on, or was asked about going on, with another provider once
+-- every account of its own was out (fallback.js).
+CREATE TABLE IF NOT EXISTS moves (
+  id            TEXT PRIMARY KEY,
+  at            INTEGER NOT NULL,
+  changed       INTEGER NOT NULL,
+  project       TEXT,
+  cwd           TEXT NOT NULL,
+  from_provider TEXT NOT NULL,
+  from_session  TEXT NOT NULL,
+  name          TEXT,                      -- its tmux session's
+  socket        TEXT,                      -- the tmux server it is on, and the next one's
+  owner         TEXT NOT NULL,             -- 'owner' | 'director': whose it is, and the next one's
+  to_provider   TEXT NOT NULL,
+  model         TEXT,
+  effort        TEXT,
+  until         INTEGER,                   -- when the first account of its own is back, where known
+  mode          TEXT NOT NULL,             -- 'ask' | 'auto'
+  status        TEXT NOT NULL,             -- fallback.js says which there are
+  why           TEXT,
+  handoff       TEXT,                      -- what the next one is told, from before the first is stopped
+  to_session    TEXT,
+  to_tmux       TEXT,
+  tries         INTEGER NOT NULL DEFAULT 1,
+  posted        TEXT                       -- the Slack question: { channel, ts }
+);
+
 -- Sessions started for a planner's own name for the work (its ref), so asking
 -- again gives the one started and never a second (director.js, startOnce).
 CREATE TABLE IF NOT EXISTS director_starts (
