@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { machine } from './replica.js';
 import { setPriority, runNext } from './machine.js';
 import { setLending } from './lending.js';
+import { tidy } from './text.js';
 import { previewCleanup, runCleanup } from './cleanup.js';
 
 /**
@@ -33,8 +34,8 @@ export function onPanel(peer, msg) {
   const p = panels.get(peer.id) ?? { id: peer.id, machine: null, storage: null };
   p.name = String(peer.name ?? peer.id).slice(0, 80);
   p.at = Date.now();
-  p.machine = obj(msg.machine);
-  if ('storage' in msg) p.storage = obj(msg.storage);
+  p.machine = tidy(obj(msg.machine));
+  if ('storage' in msg) p.storage = tidy(obj(msg.storage));
   panels.set(peer.id, p);
 }
 

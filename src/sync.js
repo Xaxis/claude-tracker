@@ -10,6 +10,7 @@ import {
   machine, TABLES, tableEnds, exportBatch, importBatch, welcome, saveState, listPeers, peerStatus,
 } from './replica.js';
 import { APPS } from './names.js';
+import { line } from './text.js';
 
 /**
  * Syncing with trackers on other machines.
@@ -109,7 +110,7 @@ export function openLink({ input, output, serial, admit = () => null, onRows = (
     }
     if (typeof msg.id !== 'string' || !/^[0-9a-f]{6,32}$/.test(msg.id)) return fail('malformed hello');
     if (msg.id === me.id) return fail('both ends are the same index');
-    const name = String(msg.name ?? msg.id).replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, 64) || msg.id;
+    const name = line(String(msg.name ?? msg.id)).slice(0, 64) || msg.id;
     link.peer = { id: msg.id, name, epoch: String(msg.epoch ?? '').slice(0, 64), console: Number.isSafeInteger(msg.console) ? msg.console : 0 };
     settleHello(link.peer);
     // A probe only asks who is there.
@@ -156,7 +157,7 @@ export function openLink({ input, output, serial, admit = () => null, onRows = (
         if (link.peer) Promise.resolve().then(() => onControl(link, msg)).catch(() => {});
         return;
       case 'error':
-        link.error = String(msg.message ?? 'the other side hung up').slice(0, 500);
+        link.error = line(String(msg.message ?? 'the other side hung up')).slice(0, 500);
         return close();
       default:
         return;   // pings, and anything a newer version sends that this one does not know

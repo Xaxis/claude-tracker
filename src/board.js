@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { DATA_DIR, ensureDataDir } from './paths.js';
 import { db, tx } from './db.js';
 import { machine, remoteMachines } from './replica.js';
+import { lines } from './text.js';
 import { projectOf } from './machine.js';
 import { runningEntries } from './api.js';
 
@@ -105,8 +106,7 @@ const COLS = ['id', 'at', 'seq', 'project', 'task', 'kind', 'by_kind', 'session'
 
 /** Text as it is kept: no terminal codes, and nothing that looks like a key. */
 export function kept(text) {
-  return String(text ?? '')
-    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '').replace(/[\0-\x08\x0b-\x1f\x7f]/g, '')
+  return lines(String(text ?? ''))
     .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, '[a private key]')
     .replace(/\b(?:sk-|sk_live_|sk_test_|rk_live_|gh[pousr]_|github_pat_|xox[abprs]-|xapp-|AKIA|AIza|re_)[\w-]{12,}|\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]+/g, '[a key]')
     .replace(/(\b\w*(?:api_?key|token|secret|passw(?:or)?d|pwd)\w*["']?\s*[=:]\s*["']?)[^\s"',;]{6,}/gi, '$1[hidden]')

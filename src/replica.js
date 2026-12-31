@@ -6,6 +6,7 @@ import { db, tx, getMeta, setMeta } from './db.js';
 import { DATA_DIR } from './paths.js';
 import { costOf } from './pricing.js';
 import { agentCost } from './providers/pricing.js';
+import { line, lines, tidy } from './text.js';
 
 /**
  * Keeping the indexes of trackers on several machines in step.
@@ -237,7 +238,14 @@ function checked(tbl, col, type, v) {
     : type[0] === 'I' ? Number.isSafeInteger(v)
       : typeof v === 'number' && Number.isFinite(v);
   if (!ok) throw new Error(`${tbl}.${col} is not a valid ${type[0] === 'T' ? 'string' : 'number'}`);
-  return v;
+  return type[0] === 'T' ? (col === 'doc' ? docOf(v) : line(v)) : v;
+}
+
+/** A board entry's content: text a session will read and a terminal may print, in JSON, which hides an escape in it. */
+function docOf(v) {
+  let doc = null;
+  try { doc = JSON.parse(v); } catch { /* none */ }
+  return doc && typeof doc === 'object' ? JSON.stringify(tidy(doc, lines)) : '{}';
 }
 
 // When two machines disagree about a session or an account, the one that saw
@@ -473,7 +481,7 @@ export function welcome({ id, name, epoch, ends }) {
   return out;
 }
 
-const clean = (v, max = 300) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, max) : null);
+const clean = (v, max = 300) => (typeof v === 'string' ? line(v).slice(0, max) : null);
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
 const arr = (v) => (Array.isArray(v) ? v : []);

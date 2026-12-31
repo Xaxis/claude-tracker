@@ -18,6 +18,7 @@ import { DATA_DIR, DB_PATH } from './paths.js';
 import { tokenIn } from './screen.js';
 import { ingestAgents, isAgentPath, repriceAgents, agentsChanged, agentOverview, agentLive, agentModels, agentSessions, setAgentLabel } from './agents.js';
 import { isTracker } from './names.js';
+import { printed } from './text.js';
 
 const C = {
   reset: '\x1b[0m', dim: '\x1b[2m', bold: '\x1b[1m',
@@ -1307,6 +1308,8 @@ const LONG_RUNNING = new Set(['serve', 'dash', 'tui']);
 export async function runCli(argv) {
   const { flags, rest } = parseArgs(argv);
   const cmd = rest[0] ?? 'serve';
+  // Names here come from transcripts and other machines, and one kept by an older version may have escapes in it.
+  for (const k of ['log', 'error']) { const say = console[k].bind(console); console[k] = (...a) => say(...a.map((x) => (typeof x === 'string' ? printed(x) : x))); }
 
   try {
     switch (cmd) {

@@ -3,6 +3,7 @@ import { overview, liveSessions, modelBreakdown, windowHistory, inUse, boxes, ma
 import { agentOverview, agentLive } from './agents.js';
 import { cacheSummary } from './context.js';
 import { getMeta, setMeta } from './db.js';
+import { printed, tidy } from './text.js';
 import { plan, setFailover, failoverSettings, spares, switchProfile, headroom, MIN_ROOM } from './failover.js';
 
 /**
@@ -427,6 +428,7 @@ export function startTui({ webUrl, onQuit, service = null }) {
       windows: slow ? (focus ? windowHistory(focus.accountUuid, state.windowType, 24) : []) : data.windows,
       focus,
     };
+    data = tidy(data);
     if (slow) slowAt = Date.now();
   }
 
@@ -450,6 +452,7 @@ export function startTui({ webUrl, onQuit, service = null }) {
       slow ? (focus ? get(`/api/windows?${q({ account: focus.accountUuid, type: state.windowType, count: 24 })}`) : []) : data.windows,
     ]);
     data = { overview: ov, live, agents, plan: plan(ov, live), boxes: bx, machine, cache, models, windows, focus };
+    data = tidy(data);
     if (slow) slowAt = Date.now();
   }
 
@@ -762,8 +765,8 @@ export function startTui({ webUrl, onQuit, service = null }) {
     const age = Math.round((Date.now() - state.lastRefresh) / 1000);
     const noted = state.note && Date.now() - state.noteAt < 6000;
     const footer = state.error
-      ? `  ${C.critical}refresh failed:${C.reset} ${state.error} ${C.muted}· showing data from ${age}s ago · r to retry${C.reset}`
-      : noted ? `  ${state.note}`
+      ? `  ${C.critical}refresh failed:${C.reset} ${tidy(state.error)} ${C.muted}· showing data from ${age}s ago · r to retry${C.reset}`
+      : noted ? `  ${printed(state.note)}`
         : `  ${C.muted}q${C.reset} quit  ${C.muted}r${C.reset} refresh  ` +
           `${C.muted}d${C.reset} ${state.detail ? 'less' : 'detail'}  ${C.muted}a${C.reset} account  ${C.muted}w${C.reset} window  ${C.muted}↑↓${C.reset} scroll` +
           (url ? `  ${C.muted}o${C.reset} open web` : '') +
