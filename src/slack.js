@@ -29,6 +29,8 @@ export async function call(token, method, args = {}) {
   const body = new URLSearchParams();
   for (const [k, v] of Object.entries(args)) {
     if (v === undefined || v === null) continue;
+    // Beside blocks, the text is a notification's: names and output as they are, which may call no one.
+    if (k === 'text' && args.blocks) { body.set(k, String(v).replace(/<!(?!date\^)/g, '&lt;!')); continue; }
     body.set(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
   }
   for (let attempt = 0; ; attempt++) {
@@ -243,12 +245,12 @@ export function socketMode(appToken, { onEvent, onState = () => {} }) {
 /** Slack treats these three as markup everywhere, so they go escaped. */
 export const escape = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-/** Inline Markdown, outside code, as Slack's mrkdwn. */
+/** Inline Markdown, outside code, as Slack's mrkdwn. Only a web or mail address is a link: `<!channel|x>` would call everyone. */
 function inline(s) {
   const codes = [];
   s = s.replace(/`([^`\n]+)`/g, (_, c) => `\u0000${codes.push(c) - 1}\u0000`);
   s = escape(s);
-  s = s.replace(/!?\[([^\]\n]+)\]\(([^)\s]+)\)/g, (_, t, u) => `<${u}|${t}>`);
+  s = s.replace(/!?\[([^\]\n]+)\]\(([^)\s]+)\)/g, (as, t, u) => (/^(?:https?:\/\/|mailto:)[^|]*$/i.test(u) ? `<${u}|${t}>` : as));
   s = s.replace(/\*\*(?=\S)(.+?\S)\*\*/g, '\u0001$1\u0001').replace(/__(?=\S)(.+?\S)__/g, '\u0001$1\u0001');
   s = s.replace(/(^|[^\w*])\*(?=\S)([^*\n]+?\S)\*(?![\w*])/g, '$1_$2_');
   s = s.replace(/~~(?=\S)(.+?\S)~~/g, '~$1~');
