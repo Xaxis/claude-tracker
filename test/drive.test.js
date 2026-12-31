@@ -132,6 +132,11 @@ test('a machine reached a new way, calling itself one that may drive, may not', 
   for (const id of ['cccccccccccc', 'dddddddddddd']) { R.welcome({ id, name: id, epoch: 'e', ends: {} }); R.setDrives(id, true); }
   R.addPeer('me@known', null); R.peerStatus('me@known', { status: 'connected', machineId: 'cccccccccccc' });
   R.addPeer('me@new', null);
+  // One this machine has dialed since before there was such a setting, and always found joined already by the other's own dialing: never noted which it is.
+  R.welcome({ id: 'eeeeeeeeeeee', name: 'e', epoch: 'e', ends: {} }); R.setDrives('eeeeeeeeeeee', true);
+  R.addPeer('me@since-before', null);
+  const { db } = await import('../src/db.js');
+  db().prepare("UPDATE sync_peers SET added_at = (SELECT value FROM meta WHERE key = 'drives_since') - 1 WHERE target = 'me@since-before'").run();
   const row = (t) => R.listPeers().find((p) => p.target === t);
   reachedBy(row('me@known'), 'cccccccccccc');
   assert.equal(R.mayDrive('cccccccccccc'), true);
@@ -139,5 +144,14 @@ test('a machine reached a new way, calling itself one that may drive, may not', 
   assert.equal(R.mayDrive('cccccccccccc'), false);
   reachedBy(row('me@known'), 'dddddddddddd');
   assert.equal(R.mayDrive('dddddddddddd'), false);
-  assert.equal(R.mayDrive('eeeeeeeeeeee'), false);
+  assert.equal(R.mayDrive('ffffffffffff'), false);
+  reachedBy(row('me@since-before'), 'eeeeeeeeeeee');
+  assert.equal(R.mayDrive('eeeeeeeeeeee'), true, 'it goes on as it did');
+  assert.equal(row('me@since-before').machine_id, 'eeeeeeeeeeee', 'and is known from now on');
+  reachedBy(row('me@since-before'), 'cccccccccccc');
+  assert.equal(R.mayDrive('eeeeeeeeeeee'), true);
+  // Asked about once: allowed after that, it stays allowed however often it is reached.
+  R.setDrives('cccccccccccc', true);
+  reachedBy(row('me@new'), 'cccccccccccc');
+  assert.equal(R.mayDrive('cccccccccccc'), true);
 });

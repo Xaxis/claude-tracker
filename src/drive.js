@@ -1,4 +1,5 @@
-import { machine, machineCalled, mayDrive, setDrives } from './replica.js';
+import { getMeta } from './db.js';
+import { machine, machineCalled, mayDrive, peerIs, setDrives } from './replica.js';
 
 /**
  * What a synced machine may do here. Syncing shares records; starting a session,
@@ -17,10 +18,16 @@ export function checkDrives(id) {
 
 /**
  * A machine reached over ssh says itself which one it is. Reached a new way, it
- * is not taken at its word: one calling itself a machine that may drive this one may not.
+ * is not taken at its word: one calling itself a machine that may drive this one may
+ * not, until the owner says so again. Noted even where the connection is refused as a
+ * second one, or that would be asked much later, on a day the first is down. One dialed
+ * since before there was such a setting, and never noted, goes on as it did.
  */
 export function reachedBy(peer, id) {
-  if (peer.machine_id !== id) setDrives(id, false);
+  if (peer.machine_id === id) return;
+  const since = Number(getMeta('drives_since'));
+  if (peer.machine_id || !(peer.added_at < since)) setDrives(id, false);
+  peerIs(peer.target, id);
 }
 
 /**

@@ -613,6 +613,7 @@ function ensureSchema(d) {
       AND substr(id, 1, instr(id, ':') - 1) IS NOT (SELECT value FROM meta WHERE key = 'machine_id')`);
     // Those synced with before this could be said go on as they did; one met from now on starts without it.
     if (!d.prepare("SELECT 1 FROM pragma_table_info('sync_machines') WHERE name = 'drives'").get()) d.exec('ALTER TABLE sync_machines ADD COLUMN drives INTEGER NOT NULL DEFAULT 0; UPDATE sync_machines SET drives = 1');
+    d.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('drives_since', ?)").run(String(Date.now()));
     // An index from before syncing existed has sessions and accounts no change
     // was ever logged for; log them all once, so a peer's first sync gets them.
     if (!logged) {
@@ -653,6 +654,7 @@ function ensureSchema(d) {
       }
       d.exec(`DROP TABLE ${q(t + '__old')}`);
     }
+    d.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('drives_since', ?)").run(String(Date.now()));
     // Rows were renumbered, so where other machines had read up to no longer
     // means anything: a new epoch has them start over.
     d.prepare("DELETE FROM meta WHERE key = 'sync_epoch'").run();

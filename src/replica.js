@@ -649,6 +649,9 @@ export function removePeer(target) {
   return stmt('DELETE FROM sync_peers WHERE target = ?').run(target).changes > 0;
 }
 
+/** Which machine a target turned out to be. */
+export const peerIs = (target, id) => { stmt('UPDATE sync_peers SET machine_id = ? WHERE target = ?').run(id, target); };
+
 export function peerStatus(target, { status, error = null, machineId = null, command = null }) {
   stmt(`UPDATE sync_peers SET status = ?, error = ?, status_at = ?, machine_id = COALESCE(?, machine_id),
     command = COALESCE(?, command) WHERE target = ?`).run(status, error, Date.now(), machineId, command, target);

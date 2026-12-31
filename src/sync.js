@@ -396,7 +396,7 @@ export function startSync({ serial, onRows, localState, onControl, localPanel = 
     try {
       peerStatus(peer.target, { status: 'connecting' });
       for (const command of peer.command ? [peer.command] : REMOTE_COMMANDS) {
-        const link = dial(peer.target, command, { ...opts, admit(id, l) { const why = admit(id, l); if (!why) reachedBy(peer, id.id); return why; } });
+        const link = dial(peer.target, command, { ...opts, admit(who, l) { reachedBy(peer, who.id); return admit(who, l); } });
         d.link = link;
         const hello = await link.hello;
         if (hello && !link.closed) {
