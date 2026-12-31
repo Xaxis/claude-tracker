@@ -1041,7 +1041,7 @@ export function startDirector({ hands, log = () => {} }) {
    * the owner's key is answered here, for this machine's sessions only - it
    * never asks on, to a machine of its own.
    */
-  async function forPeer(op) {
+  async function forPeer(op, peer) {
     wantedAt = Date.now();
     const on = `on ${hands.here().name}`;
     const id = typeof op.id === 'string' ? op.id : '';
@@ -1054,7 +1054,7 @@ export function startDirector({ hands, log = () => {} }) {
       case 'keys': drivable(await find(id, on)); return ownerKeys(id, keysOf(op));
       case 'stop': return stopAs(drivable(await find(id, on)), 'owner');
       case 'prompts': return ownerLines(promptsAsk(op));
-      case 'board': return boardFor(op);
+      case 'board': return boardFor(op, peer.id);
       // Its own sessions looked at first: a start goes on the tmux server they use.
       case 'launch': await list(); return { ...(await ownerLaunch(op.body ?? {})), machine: here() };
       case 'launch-state': { const l = launchOf(String(op.pane)); return { ...(await settled(l, await early(l))), machine: here() }; }

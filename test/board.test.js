@@ -172,6 +172,24 @@ test('a message waits until it has been shown, once, and says it approves nothin
   assert.match((await bob.call('inbox')).text, /after a clear/);
 });
 
+test('what comes from another machine as the owner\'s is said to be from there, and here it is the owner\'s alone', { timeout: 60_000 }, async () => {
+  assert.equal((await a.api('POST', '/say', { to: 'ann-1', text: 'said here' })).status, 200);
+  assert.match((await ann.call('inbox')).text, /From the owner, 20[\s\S]*said here/);
+  assert.equal((await a.api('POST', '/say', { to: 'cat-1', text: 'said there' })).status, 200);
+  const got = await until('it to cross', async () => { const { text } = await cat.call('inbox'); return /said there/.test(text) && text; });
+  assert.match(got, /From the owner, as one says, 20[\s\S]*said there/);
+  const theirs = async (m, text) => (await m.api('GET', '?limit=500')).body.entries.find((e) => e.text === text).by;
+  assert.deepEqual([(await theirs(a, 'said there')).kind, (await theirs(a, 'said there')).via], ['owner', undefined]);
+  assert.deepEqual([(await theirs(b, 'said there')).kind, (await theirs(b, 'said there')).via?.name], ['owner', 'one'], 'it stays the owner\'s for Overlook, with who says so');
+  // Settled there, the machine asking is the one it says it was, not the one it was settled on.
+  const made = (await b.api('POST', '/add', { project: 'app', title: 'b\'s plan', ref: 'plan:b' })).body;
+  await until('it to be on both', async () => (await a.api('POST', '/task', { task: made.id })).status === 200);
+  const done = await a.api('POST', '/finish', { task: made.id, outcome: 'dropped' });
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  const end = (await b.api('POST', '/task', { task: made.id })).body.entries.at(-1);
+  assert.deepEqual([end.kind, end.by.kind, end.by.via?.name, end.by.machine], ['dropped', 'owner', 'one', end.by.via?.id]);
+});
+
 test('the owner says who may message whom, across projects too', { timeout: 60_000 }, async () => {
   assert.equal(a.cli('board', 'on', 'lib').status, 0);
   const lib = await a.session('lib-1', 'libby', 'lib');

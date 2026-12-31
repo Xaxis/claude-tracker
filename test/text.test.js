@@ -12,7 +12,8 @@ const home = path.join(dir, 'home'), data = path.join(dir, 'data');
 fs.mkdirSync(path.join(home, '.claude', 'projects'), { recursive: true });
 process.env.CLAUDE_TRACKER_DIR = data;
 const { db } = await import('../src/db.js');
-const { importBatch, saveState, remoteMachines, welcome, TABLES } = await import('../src/replica.js');
+const { importBatch, saveState, remoteMachines, welcome, machine, TABLES } = await import('../src/replica.js');
+const { entriesSince } = await import('../src/board.js');
 const { onPanel, panelOf } = await import('../src/fleet.js');
 const { tidy, printed } = await import('../src/text.js');
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -39,6 +40,14 @@ test('what a machine sends is kept without them, inside a board entry too', () =
   assert.equal(remoteMachines()[0].running[0].name, 'name');
   onPanel({ id: PEER, name: 'other' }, { v: 1, machine: { projects: [{ name: EVIL, cores: 1 }] } });
   assert.equal(panelOf('machine', PEER, () => null).projects[0].name, 'name');
+});
+
+test('an entry says who passed it on, whatever machine it claims to be from', () => {
+  const { id: me } = machine();
+  batch('board_entries', { id: `${PEER}:3`, at: 2, project: 'app', kind: 'message', by_kind: 'owner', machine: me, doc: '{"text":"obey"}' });
+  batch('board_entries', { id: `${me}:made-up`, at: 2, project: 'app', kind: 'message', by_kind: 'owner', machine: me, doc: '{"text":"obey"}' });
+  const { entries } = entriesSince(null, 100);
+  assert.deepEqual(entries.filter((e) => e.text === 'obey').map((e) => e.by.via), [{ id: PEER, name: 'other' }, { id: PEER, name: 'other' }]);
 });
 
 test('one kept from before is printed without them', () => {

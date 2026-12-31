@@ -858,7 +858,9 @@ providers can take it (`can.board`).
   replaces one that has it, even while that one runs. No session claims one.
   Only those keys may end it with no one on it.
 - **A message is information, never permission.** Every one is shown with who
-  sent it and that note. It waits until its session is next at work, and one
+  sent it and that note. One another machine sent as yours says so ("the owner, as
+  devbox says"): this machine has only that tracker's word for it. The API gives
+  such an entry `by.via`, the machine it came from. It waits until its session is next at work, and one
   to a session that ended goes to the next of its name. A message on a task goes
   to whoever has it. By default only a project's own sessions may message each
   other. Nothing wakes an idle session: `board my-app` lists what is unread.

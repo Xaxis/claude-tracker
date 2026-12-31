@@ -377,10 +377,10 @@ const IMPORT = {
       .changes ? null : undefined;
   },
 
-  board_entries(r) {
-    return stmt(`INSERT INTO board_entries (id, at, seq, project, task, kind, by_kind, session, name, machine, to_session, to_name, ref, doc)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`).run(r.id, r.at, r.seq, r.project, r.task, r.kind, r.by_kind,
-      r.session, r.name, r.machine, r.to_session, r.to_name, r.ref, r.doc).changes ? null : undefined;
+  board_entries(r, from) {
+    return stmt(`INSERT INTO board_entries (id, at, seq, project, task, kind, by_kind, session, name, machine, to_session, to_name, ref, doc, via)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`).run(r.id, r.at, r.seq, r.project, r.task, r.kind, r.by_kind,
+      r.session, r.name, r.machine, r.to_session, r.to_name, r.ref, r.doc, from).changes ? null : undefined;
   },
 
   agent_accounts(r) {
@@ -417,7 +417,7 @@ export function importBatch(from, tbl, cols, rows, upTo) {
       const r = {};
       for (const [c, type] of want) r[c] = checked(tbl, c, type, at.has(c) ? raw[at.get(c)] : null);
       if ('config_dir' in r) r.config_dir = importDir(r.config_dir, from);
-      const t = IMPORT[tbl](r);
+      const t = IMPORT[tbl](r, from);
       if (t !== undefined) stored++;
       if (t != null) since = Math.min(since, t);
     }
@@ -427,6 +427,12 @@ export function importBatch(from, tbl, cols, rows, upTo) {
   });
   const reached = Number.isFinite(since) ? since : null;
   return { stored, since: reached, calls: tbl === 'events' ? reached : null };
+}
+
+/** One board entry a machine answered with, stored as its next batch would: inside the caller's transaction. */
+export function importEntry(from, row) {
+  const spec = Object.entries(TABLES.board_entries.cols);
+  IMPORT.board_entries(Object.fromEntries(spec.map(([c, type]) => [c, checked('board_entries', c, type, row?.[c])])), from);
 }
 
 /*
@@ -616,11 +622,14 @@ export function remoteMachines(now = Date.now()) {
   });
 }
 
+/** What a synced machine is called. */
+export const machineCalled = (id) => stmt('SELECT name FROM sync_machines WHERE machine_id = ?').get(id)?.name ?? id;
+
 /** Name of the machine a stored profile path belongs to - null for this one. */
 export function machineNameOf(dir) {
   const id = dirMachine(dir);
   if (!id) return null;
-  return stmt('SELECT name FROM sync_machines WHERE machine_id = ?').get(id)?.name ?? id;
+  return machineCalled(id);
 }
 
 export function listPeers() {

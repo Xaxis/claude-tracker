@@ -529,7 +529,8 @@ CREATE TABLE IF NOT EXISTS board_entries (
   to_session TEXT,
   to_name    TEXT,
   ref        TEXT,                         -- what a planner's own store calls it
-  doc        TEXT NOT NULL
+  doc        TEXT NOT NULL,
+  via        TEXT                          -- the synced machine it came from, whoever it says wrote it; null: written here
 );
 CREATE INDEX IF NOT EXISTS board_entries_task ON board_entries(task, seq);
 CREATE INDEX IF NOT EXISTS board_entries_project ON board_entries(project, kind);
@@ -605,6 +606,10 @@ function ensureSchema(d) {
     // Added without a new version, which would have every machine sync from the start again.
     if (!d.prepare("SELECT 1 FROM pragma_table_info('director_starts') WHERE name = 'provider'").get()) d.exec("ALTER TABLE director_starts ADD COLUMN provider TEXT DEFAULT 'claude-code'");
     if (!d.prepare("SELECT 1 FROM pragma_table_info('director_starts') WHERE name = 'writes'").get()) d.exec('ALTER TABLE director_starts ADD COLUMN writes INTEGER');
+    if (!d.prepare("SELECT 1 FROM pragma_table_info('board_entries') WHERE name = 'via'").get()) {
+      d.exec(`ALTER TABLE board_entries ADD COLUMN via TEXT;
+        UPDATE board_entries SET via = substr(id, 1, instr(id, ':') - 1) WHERE substr(id, 1, instr(id, ':') - 1) IS NOT (SELECT value FROM meta WHERE key = 'machine_id')`);
+    }
     // An index from before syncing existed has sessions and accounts no change
     // was ever logged for; log them all once, so a peer's first sync gets them.
     if (!logged) {

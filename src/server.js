@@ -731,7 +731,7 @@ function startDriving({ sync, log }) {
         let reply;
         try {
           // For the owner at their console on the other machine: answered by the director here, as for the owner's key.
-          if (msg.op?.op === 'console') reply = { ok: true, r: await director.console(msg.op) };
+          if (msg.op?.op === 'console') reply = { ok: true, r: await director.console(msg.op, peer) };
           else {
             if (!panes) throw new Error('not following the sessions here');
             reply = { ok: true, r: await panes.act(msg.op ?? {}) };
