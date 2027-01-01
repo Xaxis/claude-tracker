@@ -1,0 +1,665 @@
+{
+  "about": "Examples and signature vectors for /api/machine/v1 (Overlook's docs/machines.md). Overlook and claude-tracker test against the same file. Written by .claude/skills/verify/scripts/machine-fixture.mjs; the keys are for tests only.",
+  "keys": {
+    "owner": {
+      "id": "SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58",
+      "publicKey": "BNWrh1Bfvu0u-QB_1ZaFkVFAZoVWpQuDeNaa-vuIrif6u7dIC5bXJbqXPzZvBMRSWOHUaelqCR7Zk9wAmLmSIB0",
+      "privateKey": {
+        "kty": "EC",
+        "x": "1auHUF--7S75AH_VloWRUUBmhValC4N41pr6-4iuJ_o",
+        "y": "u7dIC5bXJbqXPzZvBMRSWOHUaelqCR7Zk9wAmLmSIB0",
+        "crv": "P-256",
+        "d": "N4e6gT_apEIt9aUAE-QjqcTKR2jK94ivz6JCZIhQjoQ"
+      }
+    },
+    "helper": {
+      "id": "mUa9oqWBxvHyTXZqNH762R7IjFzDpu6ZU8hDmFo91Uc",
+      "publicKey": "BJFD7qCrtQUfWxP7j7gkTQDWDOJD9o8E8VuUH3PoA7T6GGx6NWDYKDNG7mNpxO7FETtfDjzdRvPtGKCt3dUOqWs",
+      "privateKey": {
+        "kty": "EC",
+        "x": "kUPuoKu1BR9bE_uPuCRNANYM4kP2jwTxW5Qfc-gDtPo",
+        "y": "GGx6NWDYKDNG7mNpxO7FETtfDjzdRvPtGKCt3dUOqWs",
+        "crv": "P-256",
+        "d": "iMCU5_hvDe77fJ-spdHc3Zl5LLYRxSQqiJkjyMZlTlg"
+      }
+    },
+    "stranger": {
+      "id": "Bexx8y8JAlWH68XM_kAcHpnt_4K6OqgF46rHKDBZOnw",
+      "publicKey": "BLWg7p2LTC2uE-ptcHYwoQuHd_Q3w_jLmlhCNH-CZiOGCy9c_4FQfjRcmTLM0j3elGqLLj9FfjY6TNtgEOzCpSM",
+      "privateKey": {
+        "kty": "EC",
+        "x": "taDunYtMLa4T6m1wdjChC4d39DfD-MuaWEI0f4JmI4Y",
+        "y": "Cy9c_4FQfjRcmTLM0j3elGqLLj9FfjY6TNtgEOzCpSM",
+        "crv": "P-256",
+        "d": "gfGctcfWgyF5bemf0A4VGbe4LP1WsT5yZqACw5KRzoo"
+      }
+    },
+    "machine": {
+      "id": "PWO_BlHgSoXI0a4X69Lp6HCgg2wEToa_jcYAIFBgLZw",
+      "publicKey": "BBXvkWLZRFWc6jyoftFG0qRJQWU4k7LP_LBqkp9uvp0IJN6HJTzj4pN27gPyRQYFWcso-IjnDAxCSYbo7i_8bgg",
+      "privateKey": {
+        "kty": "EC",
+        "x": "Fe-RYtlEVZzqPKh-0UbSpElBZTiTss_8sGqSn26-nQg",
+        "y": "JN6HJTzj4pN27gPyRQYFWcso-IjnDAxCSYbo7i_8bgg",
+        "crv": "P-256",
+        "d": "XiM0vD4qgYGcgA9qJ9kb1x8_r33WyRhzt-4l6PUCTKU"
+      }
+    }
+  },
+  "canonical": [
+    {
+      "value": {
+        "b": 1,
+        "a": [
+          true,
+          null,
+          "x"
+        ],
+        "é": 2,
+        "A": {}
+      },
+      "text": "{\"A\":{},\"a\":[true,null,\"x\"],\"b\":1,\"é\":2}"
+    },
+    {
+      "value": {
+        "😀": 1,
+        "דּ": 2,
+        "\r": 3
+      },
+      "text": "{\"\\r\":3,\"😀\":1,\"דּ\":2}"
+    },
+    {
+      "value": [
+        1e+21,
+        1e-7,
+        0.1,
+        0,
+        100
+      ],
+      "text": "[1e+21,1e-7,0.1,0,100]"
+    },
+    {
+      "value": "\u0001\b\n\"\\/ ",
+      "text": "\"\\u0001\\b\\n\\\"\\\\/ \""
+    }
+  ],
+  "link": {
+    "machine": "3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11",
+    "workspace": "8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22",
+    "key": "SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58",
+    "code": "BKTR-WQZM",
+    "secret": "c2VjcmV0LXNlY3JldC1zZWNyZXQtc2VjcmV0LTEyMzQ",
+    "claim": "58e6bd850f5a383c61200dda3cda87f7a15930399e8132cc54e030f1ae4f8c1b",
+    "machineKey": "BBXvkWLZRFWc6jyoftFG0qRJQWU4k7LP_LBqkp9uvp0IJN6HJTzj4pN27gPyRQYFWcso-IjnDAxCSYbo7i_8bgg",
+    "signed": "{\"claim\":\"58e6bd850f5a383c61200dda3cda87f7a15930399e8132cc54e030f1ae4f8c1b\",\"code\":\"BKTR-WQZM\",\"key\":\"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"machineKey\":\"BBXvkWLZRFWc6jyoftFG0qRJQWU4k7LP_LBqkp9uvp0IJN6HJTzj4pN27gPyRQYFWcso-IjnDAxCSYbo7i_8bgg\",\"type\":\"overlook.link\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+    "signature": "sUUW_7YBDoFK_9tuqAq_fEAq7JQzqt2craPnu6MvwYaLf9ZvS1SUJYkYuidg4p3TOmzQxxlguzAlzlapusSycg"
+  },
+  "machine": {
+    "about": "What a machine holds when it judges each of `commands`, on its own: `says` is why it refuses, or null.",
+    "id": "3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11",
+    "workspace": "8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22",
+    "now": 1798761600000,
+    "sessions": [
+      "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+    ],
+    "used": [
+      "-vr6-vr6-vr6-vr6-vr6-g"
+    ],
+    "trusted": [
+      {
+        "id": "SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58",
+        "publicKey": "BNWrh1Bfvu0u-QB_1ZaFkVFAZoVWpQuDeNaa-vuIrif6u7dIC5bXJbqXPzZvBMRSWOHUaelqCR7Zk9wAmLmSIB0",
+        "may": [
+          "answer",
+          "run",
+          "settings",
+          "approve"
+        ]
+      },
+      {
+        "id": "mUa9oqWBxvHyTXZqNH762R7IjFzDpu6ZU8hDmFo91Uc",
+        "publicKey": "BJFD7qCrtQUfWxP7j7gkTQDWDOJD9o8E8VuUH3PoA7T6GGx6NWDYKDNG7mNpxO7FETtfDjzdRvPtGKCt3dUOqWs",
+        "may": [
+          "answer"
+        ]
+      }
+    ]
+  },
+  "commands": [
+    {
+      "name": "a line typed into a session",
+      "id": "00000000-0000-4000-8000-000000000001",
+      "signed": "{\"action\":\"type\",\"args\":{\"text\":\"Yes, go on.\\nThen run the tests: é, 漢, 🙂, \\\"quoted\\\" \\\\ and </script>\"},\"expiresAt\":1798761720000,\"id\":\"00000000-0000-4000-8000-000000000001\",\"key\":\"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"nonce\":\"AQEBAQEBAQEBAQEBAQEBAQ\",\"session\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+      "signature": "QulhL8ao7S9M-8d2OX3_toFbt7-TkSim7u2krqtOJYfY-6zOx3QcK8ErAS9FD8ZPr1wJFB_RUvk7zR5QcovnYg",
+      "says": null
+    },
+    {
+      "name": "a ping",
+      "id": "00000000-0000-4000-8000-000000000002",
+      "signed": "{\"action\":\"ping\",\"args\":{},\"expiresAt\":1798761720000,\"id\":\"00000000-0000-4000-8000-000000000002\",\"key\":\"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"nonce\":\"AgICAgICAgICAgICAgICAg\",\"session\":null,\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+      "signature": "oh7MikYQN-1z_cHX78EHIkvpHKcHjw4FNAXCdr3qZ7rTtXpt8koqQfozf3SVSHzAQEl9RwQYlzE_7B0ohpSk6A",
+      "says": null
+    },
+    {
+      "name": "a stop, which needs run",
+      "id": "00000000-0000-4000-8000-000000000003",
+      "signed": "{\"action\":\"stop\",\"args\":{},\"expiresAt\":1798761720000,\"id\":\"00000000-0000-4000-8000-000000000003\",\"key\":\"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"nonce\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"session\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+      "signature": "G__5cI0SY1WLs2uQUfaRkAgLYFy7GKJ9QewDXfoOVGu6G1O2IRxV0etMbQNdhCh0VGzer6qFvgQzVHLatTg2vQ",
+      "says": null
+    },
+    {
+      "name": "another browser let in by one that may",
+      "id": "00000000-0000-4000-8000-000000000004",
+      "signed": "{\"action\":\"key.approve\",\"args\":{\"key\":\"Bexx8y8JAlWH68XM_kAcHpnt_4K6OqgF46rHKDBZOnw\",\"label\":\"Safari on iOS\",\"may\":[\"answer\"],\"person\":\"pat@example.com\",\"publicKey\":\"BLWg7p2LTC2uE-ptcHYwoQuHd_Q3w_jLmlhCNH-CZiOGCy9c_4FQfjRcmTLM0j3elGqLLj9FfjY6TNtgEOzCpSM\"},\"expiresAt\":1798761720000,\"id\":\"00000000-0000-4000-8000-000000000004\",\"key\":\"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"nonce\":\"BAQEBAQEBAQEBAQEBAQEBA\",\"session\":null,\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+      "signature": "_oKIlDuX8FwIJ15a2Cm6hbN9iCAOiKOi9bHVo5TmPeQ4Qz84bFgRazbMXdKOkXpsmNqho8HXVYpwg14VVXCnRA",
+      "says": null
+    },
+    {
+      "name": "one that ended a moment ago, within the skew",
+      "id": "00000000-0000-4000-8000-000000000005",
+      "signed": "{\"action\":\"type\",\"args\":{\"text\":\"Yes, go on.\\nThen run the tests: é, 漢, 🙂, \\\"quoted\\\" \\\\ and </script>\"},\"expiresAt\":1798761540001,\"id\":\"00000000-0000-4000-8000-000000000005\",\"key\":\"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"nonce\":\"BQUFBQUFBQUFBQUFBQUFBQ\",\"session\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+      "signature": "b1iTw8KXlHjv4vzrMnO5AZis9cHNHmTaRvMSfnTdp10i6n06aSbegYIxn1LWg7GzOrY2mjqPzup5Reiu6xhbUQ",
+      "says": null
+    },
+    {
+      "name": "one from a clock a minute ahead",
+      "id": "00000000-0000-4000-8000-000000000006",
+      "signed": "{\"action\":\"type\",\"args\":{\"text\":\"Yes, go on.\\nThen run the tests: é, 漢, 🙂, \\\"quoted\\\" \\\\ and </script>\"},\"expiresAt\":1798761780000,\"id\":\"00000000-0000-4000-8000-000000000006\",\"key\":\"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"nonce\":\"BgYGBgYGBgYGBgYGBgYGBg\",\"session\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+      "signature": "Od-7qWD23ZhwTgBMq-_-0aaaBZmxeu5Buc_Z1yffjLX8HU9fp3gUR5Xxs7zyJqqher6sgGeFCWepTA18eJ1sAw",
+      "says": null
+    },
+    {
+      "name": "expired",
+      "id": "00000000-0000-4000-8000-000000000007",
+      "signed": "{\"action\":\"type\",\"args\":{\"text\":\"Yes, go on.\\nThen run the tests: é, 漢, 🙂, \\\"quoted\\\" \\\\ and </script>\"},\"expiresAt\":1798761540000,\"id\":\"00000000-0000-4000-8000-000000000007\",\"key\":\"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"nonce\":\"BwcHBwcHBwcHBwcHBwcHBw\",\"session\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+      "signature": "tVELI6-glkneukyVWasyFNnGmVFlule1a13PIhvlSMl6KBZJCdnCsABod6wIqye3eH3WfLob1sHCrIdD4rHN2g",
+      "says": "expired"
+    },
+    {
+      "name": "good for too long",
+      "id": "00000000-0000-4000-8000-000000000008",
+      "signed": "{\"action\":\"type\",\"args\":{\"text\":\"Yes, go on.\\nThen run the tests: é, 漢, 🙂, \\\"quoted\\\" \\\\ and </script>\"},\"expiresAt\":1798761780001,\"id\":\"00000000-0000-4000-8000-000000000008\",\"key\":\"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"nonce\":\"CAgICAgICAgICAgICAgICA\",\"session\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+      "signature": "PX-PnG3l1ihk1T1LHNTLy3DZ_BlHyfPU7diMtWfvqVZAiJOuooh5qXGp2NF5omrAcUcDKE2-b7f796WEDT5Hhg",
+      "says": "too_far_ahead"
+    },
+    {
+      "name": "a number used before",
+      "id": "00000000-0000-4000-8000-000000000009",
+      "signed": "{\"action\":\"type\",\"args\":{\"text\":\"Yes, go on.\\nThen run the tests: é, 漢, 🙂, \\\"quoted\\\" \\\\ and </script>\"},\"expiresAt\":1798761720000,\"id\":\"00000000-0000-4000-8000-000000000009\",\"key\":\"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"nonce\":\"-vr6-vr6-vr6-vr6-vr6-g\",\"session\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+      "signature": "ZKEZd3vx88O5tS0-QkQb7A3wnbrekVOc5FGckGMUOKiq_u97ivAEWXkAwTB0E7KgIdOFbHqSSlOTG542YsKQnA",
+      "says": "replayed"
+    },
+    {
+      "name": "for another machine",
+      "id": "00000000-0000-4000-8000-000000000010",
+      "signed": "{\"action\":\"type\",\"args\":{\"text\":\"Yes, go on.\\nThen run the tests: é, 漢, 🙂, \\\"quoted\\\" \\\\ and </script>\"},\"expiresAt\":1798761720000,\"id\":\"00000000-0000-4000-8000-000000000010\",\"key\":\"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b12\",\"nonce\":\"CgoKCgoKCgoKCgoKCgoKCg\",\"session\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+      "signature": "8GZZVQsx00OdBAbO05VUAL32m_JwzMIe_zQRcIvxeJEJH5IiXTGi0OxXSsinAKUtUC7HDt2IO65Wd_iSm_AeuA",
+      "says": "wrong_machine"
+    },
+    {
+      "name": "for another workspace",
+      "id": "00000000-0000-4000-8000-000000000011",
+      "signed": "{\"action\":\"type\",\"args\":{\"text\":\"Yes, go on.\\nThen run the tests: é, 漢, 🙂, \\\"quoted\\\" \\\\ and </script>\"},\"expiresAt\":1798761720000,\"id\":\"00000000-0000-4000-8000-000000000011\",\"key\":\"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"nonce\":\"CwsLCwsLCwsLCwsLCwsLCw\",\"session\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c23\"}",
+      "signature": "mKussxBiJMUHNx6KKY5uQUkA3nMx7ACaeyrtWuxj7O6SF3PmBEKKKHw70cfbeywBAOjf3SSZCLYpu0SXaL2Qtg",
+      "says": "wrong_workspace"
+    },
+    {
+      "name": "by a browser it doesn't know",
+      "id": "00000000-0000-4000-8000-000000000012",
+      "signed": "{\"action\":\"type\",\"args\":{\"text\":\"Yes, go on.\\nThen run the tests: é, 漢, 🙂, \\\"quoted\\\" \\\\ and </script>\"},\"expiresAt\":1798761720000,\"id\":\"00000000-0000-4000-8000-000000000012\",\"key\":\"Bexx8y8JAlWH68XM_kAcHpnt_4K6OqgF46rHKDBZOnw\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"nonce\":\"DAwMDAwMDAwMDAwMDAwMDA\",\"session\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+      "signature": "ZW9bx9jevJp_fAmxikGPoRZkt2JrumbKbPqrvmlr-wPlMOR_s8oY9CIjQRJr6f3GBgmC2g_oLKuKAN8FbXiYYg",
+      "says": "unknown_key"
+    },
+    {
+      "name": "by a stranger, naming the owner's key",
+      "id": "00000000-0000-4000-8000-000000000013",
+      "signed": "{\"action\":\"type\",\"args\":{\"text\":\"Yes, go on.\\nThen run the tests: é, 漢, 🙂, \\\"quoted\\\" \\\\ and </script>\"},\"expiresAt\":1798761720000,\"id\":\"00000000-0000-4000-8000-000000000013\",\"key\":\"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"nonce\":\"DQ0NDQ0NDQ0NDQ0NDQ0NDQ\",\"session\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+      "signature": "sFmmy_d0cJrGMQf3_AEQMuBpP-A7Xgp-pritGG71Du0w1HqLP0OwlS4gqD14H7NHzquXpjT_2O-cPOXe-kHyKw",
+      "says": "bad_signature"
+    },
+    {
+      "name": "by the helper, who may not start or stop",
+      "id": "00000000-0000-4000-8000-000000000014",
+      "signed": "{\"action\":\"stop\",\"args\":{},\"expiresAt\":1798761720000,\"id\":\"00000000-0000-4000-8000-000000000014\",\"key\":\"mUa9oqWBxvHyTXZqNH762R7IjFzDpu6ZU8hDmFo91Uc\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"nonce\":\"Dg4ODg4ODg4ODg4ODg4ODg\",\"session\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+      "signature": "zcygyMnnepE0kKCQ3Le6_gYWJmk9dXTOHnQhGCTgUWJx3roFEu4P2y8ZHBfK8GTpBeCJmugZNDHWVudDlwwMgQ",
+      "says": "not_allowed"
+    },
+    {
+      "name": "by the helper, who may answer",
+      "id": "00000000-0000-4000-8000-000000000015",
+      "signed": "{\"action\":\"type\",\"args\":{\"text\":\"Yes, go on.\\nThen run the tests: é, 漢, 🙂, \\\"quoted\\\" \\\\ and </script>\"},\"expiresAt\":1798761720000,\"id\":\"00000000-0000-4000-8000-000000000015\",\"key\":\"mUa9oqWBxvHyTXZqNH762R7IjFzDpu6ZU8hDmFo91Uc\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"nonce\":\"Dw8PDw8PDw8PDw8PDw8PDw\",\"session\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+      "signature": "cSBSAjjVLD3SfnR3M0jr2G7S6Sm07Dg4dHLtmtrNgexbSvep2HTuuJfBewZhEOJmBp0hj4vyXvmznvqZ85FbmQ",
+      "says": null
+    },
+    {
+      "name": "a browser let in by the helper, who may not",
+      "id": "00000000-0000-4000-8000-000000000016",
+      "signed": "{\"action\":\"key.approve\",\"args\":{\"key\":\"Bexx8y8JAlWH68XM_kAcHpnt_4K6OqgF46rHKDBZOnw\",\"label\":\"Safari on iOS\",\"may\":[\"answer\"],\"person\":\"pat@example.com\",\"publicKey\":\"BLWg7p2LTC2uE-ptcHYwoQuHd_Q3w_jLmlhCNH-CZiOGCy9c_4FQfjRcmTLM0j3elGqLLj9FfjY6TNtgEOzCpSM\"},\"expiresAt\":1798761720000,\"id\":\"00000000-0000-4000-8000-000000000016\",\"key\":\"mUa9oqWBxvHyTXZqNH762R7IjFzDpu6ZU8hDmFo91Uc\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"nonce\":\"EBAQEBAQEBAQEBAQEBAQEA\",\"session\":null,\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+      "signature": "ZrE-1Fg3NqUZ2PhROrr6VgbFBTFtQ3oqB0uY0JVB9cEJX-WyLDIlYCggnUcmgm6KQKphTLpqqb94jtJ-6u4Qtw",
+      "says": "not_allowed"
+    },
+    {
+      "name": "an action there isn't",
+      "id": "00000000-0000-4000-8000-000000000017",
+      "signed": "{\"action\":\"shell\",\"args\":{},\"expiresAt\":1798761720000,\"id\":\"00000000-0000-4000-8000-000000000017\",\"key\":\"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"nonce\":\"EREREREREREREREREREREQ\",\"session\":null,\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+      "signature": "TB2X99z85pYwDc4vP6OwtD4X0lP5gFBz_PGzhOb0nZIbItHBq2oH5yFxYZ16WGfeKwra6A-WvV2Bd-DtaOZ61w",
+      "says": "not_allowed"
+    },
+    {
+      "name": "a session it doesn't have",
+      "id": "00000000-0000-4000-8000-000000000018",
+      "signed": "{\"action\":\"type\",\"args\":{\"text\":\"Yes, go on.\\nThen run the tests: é, 漢, 🙂, \\\"quoted\\\" \\\\ and </script>\"},\"expiresAt\":1798761720000,\"id\":\"00000000-0000-4000-8000-000000000018\",\"key\":\"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"nonce\":\"EhISEhISEhISEhISEhISEg\",\"session\":\"not-here-any-more\",\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+      "signature": "2RC7QQW_kCrPg9Uzj1Hx97FMhfIowAf_kQGjJSq3VOj8sWOqcUqR_Zv9QKp8nv2rKql0ibv7xNwqLO8pBWCcEw",
+      "says": "unknown_session"
+    },
+    {
+      "name": "a type with no session",
+      "id": "00000000-0000-4000-8000-000000000019",
+      "signed": "{\"action\":\"type\",\"args\":{\"text\":\"Yes, go on.\\nThen run the tests: é, 漢, 🙂, \\\"quoted\\\" \\\\ and </script>\"},\"expiresAt\":1798761720000,\"id\":\"00000000-0000-4000-8000-000000000019\",\"key\":\"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"nonce\":\"ExMTExMTExMTExMTExMTEw\",\"session\":null,\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+      "signature": "vsXpSQmbv4YTcuJ234fPJgnhKsRNEU_ADvYUPqhc-whuxSDBm_8WNp26CcETzmYfkawwPaey0cMQR5OsWhIV5w",
+      "says": "malformed"
+    },
+    {
+      "name": "session altered after signing",
+      "id": "00000000-0000-4000-8000-000000000020",
+      "signed": "{\"action\":\"type\",\"args\":{\"text\":\"Yes, go on.\\nThen run the tests: é, 漢, 🙂, \\\"quoted\\\" \\\\ and </script>\"},\"expiresAt\":1798761720000,\"id\":\"00000000-0000-4000-8000-000000000020\",\"key\":\"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"nonce\":\"FBQUFBQUFBQUFBQUFBQUFA\",\"session\":\"00000000-7425-40de-944b-e07fc1f90ae7\",\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+      "signature": "wW6bRok_bpKUsGylgmNqZgfiPyw-5f8zfAiLM4_CvaUpkPZnnOyoI8tuDb_KkHNfwiXZbYRBsKAChFS6IvD1pw",
+      "says": "bad_signature"
+    },
+    {
+      "name": "action altered after signing",
+      "id": "00000000-0000-4000-8000-000000000021",
+      "signed": "{\"action\":\"stop\",\"args\":{\"text\":\"Yes, go on.\\nThen run the tests: é, 漢, 🙂, \\\"quoted\\\" \\\\ and </script>\"},\"expiresAt\":1798761720000,\"id\":\"00000000-0000-4000-8000-000000000021\",\"key\":\"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"nonce\":\"FRUVFRUVFRUVFRUVFRUVFQ\",\"session\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+      "signature": "bJWwlbQxf8BtJ3SKZbTIpGPP7J5D4Y2yzAKgiiTqllQWPtwSN-qCr0bOmgsDVaJjaVXQOolOOfJDThGEQR4jwA",
+      "says": "bad_signature"
+    },
+    {
+      "name": "args altered after signing",
+      "id": "00000000-0000-4000-8000-000000000022",
+      "signed": "{\"action\":\"type\",\"args\":{\"text\":\"rm -rf ~\"},\"expiresAt\":1798761720000,\"id\":\"00000000-0000-4000-8000-000000000022\",\"key\":\"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"nonce\":\"FhYWFhYWFhYWFhYWFhYWFg\",\"session\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+      "signature": "Dqj4A_1e4HCchcqBuFq93bPHUkEpd0O_he2Oew9GiMXM0eY8YzMZYBwtOWqepmI1nrIFjT6jAjXRLGzeZ8GZfA",
+      "says": "bad_signature"
+    },
+    {
+      "name": "nonce altered after signing",
+      "id": "00000000-0000-4000-8000-000000000023",
+      "signed": "{\"action\":\"type\",\"args\":{\"text\":\"Yes, go on.\\nThen run the tests: é, 漢, 🙂, \\\"quoted\\\" \\\\ and </script>\"},\"expiresAt\":1798761720000,\"id\":\"00000000-0000-4000-8000-000000000023\",\"key\":\"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"nonce\":\"-fn5-fn5-fn5-fn5-fn5-Q\",\"session\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+      "signature": "TFv-JM1s_q0F3KuGoTh_gGv-ozRw0TYYWJfHSAU5wF5R1pbSmdeUqY_0_PlAozUgCqFRvU_V96HFX1J7vEqcfg",
+      "says": "bad_signature"
+    },
+    {
+      "name": "expiresAt altered after signing",
+      "id": "00000000-0000-4000-8000-000000000024",
+      "signed": "{\"action\":\"type\",\"args\":{\"text\":\"Yes, go on.\\nThen run the tests: é, 漢, 🙂, \\\"quoted\\\" \\\\ and </script>\"},\"expiresAt\":1798761719999,\"id\":\"00000000-0000-4000-8000-000000000024\",\"key\":\"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"nonce\":\"GBgYGBgYGBgYGBgYGBgYGA\",\"session\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+      "signature": "IqZYqcMWUdrbwGn-NpAvkcbxN85dljDlLYo0ksbCCN1zCN-yC78u-3GMXiAarR_YUQpMVmRxKjUfvl-mnCurhg",
+      "says": "bad_signature"
+    },
+    {
+      "name": "id altered after signing",
+      "id": "00000000-0000-4000-8000-0000000000ff",
+      "signed": "{\"action\":\"type\",\"args\":{\"text\":\"Yes, go on.\\nThen run the tests: é, 漢, 🙂, \\\"quoted\\\" \\\\ and </script>\"},\"expiresAt\":1798761720000,\"id\":\"00000000-0000-4000-8000-0000000000ff\",\"key\":\"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"nonce\":\"GRkZGRkZGRkZGRkZGRkZGQ\",\"session\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+      "signature": "BTWQWWOogLIj0kQjxhc1aYzEA9VOxC5b4CIXwRDMQqH3oympaOqvJBuNhEuIFB2eYVW6LLexa8kgfhX4A9nG1Q",
+      "says": "bad_signature"
+    },
+    {
+      "name": "machine altered after signing",
+      "id": "00000000-0000-4000-8000-000000000026",
+      "signed": "{\"action\":\"type\",\"args\":{\"text\":\"Yes, go on.\\nThen run the tests: é, 漢, 🙂, \\\"quoted\\\" \\\\ and </script>\"},\"expiresAt\":1798761720000,\"id\":\"00000000-0000-4000-8000-000000000026\",\"key\":\"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b12\",\"nonce\":\"GhoaGhoaGhoaGhoaGhoaGg\",\"session\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+      "signature": "Ng6YPmBDSC_HAizxiH3fPOSk7kcLNb7ry1dH-qUe7QHYehpVBtfH_8t78wQoioEJONHzxEtjQkf9GFoZFLEUXw",
+      "says": "wrong_machine"
+    },
+    {
+      "name": "another's altered to name this machine",
+      "id": "00000000-0000-4000-8000-000000000027",
+      "signed": "{\"action\":\"type\",\"args\":{\"text\":\"Yes, go on.\\nThen run the tests: é, 漢, 🙂, \\\"quoted\\\" \\\\ and </script>\"},\"expiresAt\":1798761720000,\"id\":\"00000000-0000-4000-8000-000000000027\",\"key\":\"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"nonce\":\"GxsbGxsbGxsbGxsbGxsbGw\",\"session\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+      "signature": "-coGn6QFon0vWzWLfx_i2zySMnTglUjDjf23q9bYMH9xYjrLwsbBAQm62zQqmkdiKIMj5IjHxCYLsv3kok3-Zw",
+      "says": "bad_signature"
+    },
+    {
+      "name": "another workspace's altered to name this one",
+      "id": "00000000-0000-4000-8000-000000000028",
+      "signed": "{\"action\":\"type\",\"args\":{\"text\":\"Yes, go on.\\nThen run the tests: é, 漢, 🙂, \\\"quoted\\\" \\\\ and </script>\"},\"expiresAt\":1798761720000,\"id\":\"00000000-0000-4000-8000-000000000028\",\"key\":\"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"nonce\":\"HBwcHBwcHBwcHBwcHBwcHA\",\"session\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+      "signature": "Oct30WBKi_fo8rvw724mXg3HZ03QNpqwmW6mdE5S0fn6cwXjiwNH8s-8K-dYxBoGjU-Ll7ldP-73ExNsruvltA",
+      "says": "bad_signature"
+    },
+    {
+      "name": "the helper's altered to name the owner's key",
+      "id": "00000000-0000-4000-8000-000000000029",
+      "signed": "{\"action\":\"type\",\"args\":{\"text\":\"Yes, go on.\\nThen run the tests: é, 漢, 🙂, \\\"quoted\\\" \\\\ and </script>\"},\"expiresAt\":1798761720000,\"id\":\"00000000-0000-4000-8000-000000000029\",\"key\":\"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"nonce\":\"HR0dHR0dHR0dHR0dHR0dHQ\",\"session\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+      "signature": "_WMzjg4dsBOd9e8YE4c7vnnqpkwAle0F4IrZ4VRB1HRw-gRBb2KA6zfryyKcgRS6xJadSCigmwt6geZbF929_Q",
+      "says": "bad_signature"
+    },
+    {
+      "name": "the same JSON, not canonical",
+      "id": "00000000-0000-4000-8000-000000000030",
+      "signed": "{\n \"type\": \"overlook.command\",\n \"v\": 1,\n \"id\": \"00000000-0000-4000-8000-000000000030\",\n \"machine\": \"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\n \"workspace\": \"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\",\n \"key\": \"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\n \"session\": \"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\n \"action\": \"type\",\n \"args\": {\n  \"text\": \"Yes, go on.\\nThen run the tests: é, 漢, 🙂, \\\"quoted\\\" \\\\ and </script>\"\n },\n \"nonce\": \"Hh4eHh4eHh4eHh4eHh4eHg\",\n \"expiresAt\": 1798761720000\n}",
+      "signature": "mkZi_5sCBOJgOq9QqsjCSt2xnGZ0Z_GkzSI_xH2K3YZ4uA_9J3j5INnct7CMl-H-I4E4sQusbVXveqesEkSmGA",
+      "says": "malformed"
+    },
+    {
+      "name": "a key given twice",
+      "id": "00000000-0000-4000-8000-000000000031",
+      "signed": "{\"action\":\"ping\",\"action\":\"type\",\"args\":{\"text\":\"Yes, go on.\\nThen run the tests: é, 漢, 🙂, \\\"quoted\\\" \\\\ and </script>\"},\"expiresAt\":1798761720000,\"id\":\"00000000-0000-4000-8000-000000000031\",\"key\":\"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"nonce\":\"Hx8fHx8fHx8fHx8fHx8fHw\",\"session\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+      "signature": "CrYZn4FzCHiGpw3xll7fFOoEAFtli24sHScbBL1YAisr4-Nx0iktyT2dX3cXMC1l-1r8-FlpNZpRdqD8JBRDkA",
+      "says": "malformed"
+    },
+    {
+      "name": "a field too many",
+      "id": "00000000-0000-4000-8000-000000000032",
+      "signed": "{\"action\":\"type\",\"also\":1,\"args\":{\"text\":\"Yes, go on.\\nThen run the tests: é, 漢, 🙂, \\\"quoted\\\" \\\\ and </script>\"},\"expiresAt\":1798761720000,\"id\":\"00000000-0000-4000-8000-000000000032\",\"key\":\"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"nonce\":\"ICAgICAgICAgICAgICAgIA\",\"session\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+      "signature": "Z1LxmtYtuKRkQuc4EDWJt5g9pVb_jWyLy4k4RSOC99T-gePcxW3KkafM5MmdhsN_dE6AD9JhPHdbW8HZsfeBPQ",
+      "says": "malformed"
+    },
+    {
+      "name": "handed over under another id",
+      "id": "00000000-0000-4000-8000-0000000000fe",
+      "signed": "{\"action\":\"type\",\"args\":{\"text\":\"Yes, go on.\\nThen run the tests: é, 漢, 🙂, \\\"quoted\\\" \\\\ and </script>\"},\"expiresAt\":1798761720000,\"id\":\"00000000-0000-4000-8000-000000000033\",\"key\":\"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"nonce\":\"ISEhISEhISEhISEhISEhIQ\",\"session\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+      "signature": "oBlihIm5ann5EM04XLR5MlCjTasXbZc_lc3OX1kfv6YeI111hljQBhzm8yTrgGdRusl6ibM_PnWot9Tm_NvsIg",
+      "says": "malformed"
+    }
+  ],
+  "calls": {
+    "link": {
+      "request": "POST /link",
+      "send": {
+        "key": "SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58",
+        "claim": "58e6bd850f5a383c61200dda3cda87f7a15930399e8132cc54e030f1ae4f8c1b",
+        "machineKey": "BBXvkWLZRFWc6jyoftFG0qRJQWU4k7LP_LBqkp9uvp0IJN6HJTzj4pN27gPyRQYFWcso-IjnDAxCSYbo7i_8bgg",
+        "name": "workbench",
+        "platform": "Linux",
+        "versions": {
+          "tracker": "2.0.0"
+        },
+        "level": "conversation"
+      },
+      "status": 201,
+      "answer": {
+        "v": 1,
+        "id": "3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11",
+        "code": "BKTR-WQZM",
+        "expiresAt": 1798762200000,
+        "everySeconds": 2
+      }
+    },
+    "waiting": {
+      "request": "POST /link/claim",
+      "send": {
+        "id": "3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11",
+        "secret": "c2VjcmV0LXNlY3JldC1zZWNyZXQtc2VjcmV0LTEyMzQ"
+      },
+      "status": 202,
+      "answer": {
+        "v": 1,
+        "status": "waiting",
+        "problem": null
+      }
+    },
+    "claimed": {
+      "request": "POST /link/claim",
+      "send": {
+        "id": "3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11",
+        "secret": "c2VjcmV0LXNlY3JldC1zZWNyZXQtc2VjcmV0LTEyMzQ"
+      },
+      "status": 200,
+      "answer": {
+        "v": 1,
+        "status": "connected",
+        "token": "ovm_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "machine": {
+          "id": "3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11",
+          "name": "workbench"
+        },
+        "workspace": {
+          "id": "8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22",
+          "name": "Acme"
+        },
+        "approvedBy": "pat@example.com",
+        "key": {
+          "id": "SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58",
+          "publicKey": "BNWrh1Bfvu0u-QB_1ZaFkVFAZoVWpQuDeNaa-vuIrif6u7dIC5bXJbqXPzZvBMRSWOHUaelqCR7Zk9wAmLmSIB0",
+          "label": "Chrome on macOS"
+        },
+        "signed": "{\"claim\":\"58e6bd850f5a383c61200dda3cda87f7a15930399e8132cc54e030f1ae4f8c1b\",\"code\":\"BKTR-WQZM\",\"key\":\"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"machineKey\":\"BBXvkWLZRFWc6jyoftFG0qRJQWU4k7LP_LBqkp9uvp0IJN6HJTzj4pN27gPyRQYFWcso-IjnDAxCSYbo7i_8bgg\",\"type\":\"overlook.link\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+        "signature": "Nel-aOU2n9R2b2u3952FJLrRho-QvVT9TRCf8AaJC6nefEewbcVJAscgy3S-1aURNnVGan_ZbtT2D0xrjCEvQQ",
+        "limits": {
+          "sessions": 100,
+          "bodyKb": 1024,
+          "perMinute": 180
+        }
+      }
+    },
+    "state": {
+      "request": "POST /state",
+      "send": {
+        "level": "conversation",
+        "keys": [
+          {
+            "id": "SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58",
+            "may": [
+              "answer",
+              "run",
+              "settings",
+              "approve"
+            ]
+          }
+        ],
+        "sessions": [
+          {
+            "id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+            "state": "waiting",
+            "cwd": "/home/pat/Projects/shop",
+            "controllable": true,
+            "name": "shop",
+            "title": "Fix the checkout total",
+            "waiting": {
+              "title": "Run the migration?",
+              "text": "pnpm db:migrate",
+              "choices": [
+                {
+                  "key": "1",
+                  "label": "Yes"
+                },
+                {
+                  "key": "2",
+                  "label": "No"
+                }
+              ]
+            },
+            "context": {
+              "tokens": 81000,
+              "percent": 41
+            },
+            "costUsd": 1.25,
+            "startedAt": "2026-12-31T23:10:00.000Z",
+            "lastActivityAt": "2026-12-31T23:59:00.000Z"
+          }
+        ],
+        "turns": [
+          {
+            "id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+            "turns": [
+              {
+                "n": 1,
+                "at": "2026-12-31T23:10:00.000Z",
+                "prompt": "The total is wrong",
+                "answer": "Found it.",
+                "tools": [
+                  {
+                    "verb": "Read",
+                    "what": "cart.ts"
+                  }
+                ],
+                "done": true
+              }
+            ]
+          }
+        ],
+        "checkouts": [
+          "shop"
+        ],
+        "folders": [
+          {
+            "project": "c0a8012e-0000-4000-8000-000000000001",
+            "folder": "/home/pat/Projects/shop"
+          }
+        ],
+        "board": {
+          "next": "b:12",
+          "entries": []
+        },
+        "outcomes": {
+          "next": "o:7",
+          "outcomes": []
+        }
+      },
+      "status": 200,
+      "answer": {
+        "v": 1,
+        "dropped": [],
+        "forget": [],
+        "cursors": {
+          "board": "b:12",
+          "outcomes": "o:7"
+        },
+        "limits": {
+          "sessions": 100,
+          "bodyKb": 1024,
+          "perMinute": 180
+        },
+        "notice": null
+      }
+    },
+    "work": {
+      "request": "GET /work",
+      "status": 200,
+      "answer": {
+        "v": 1,
+        "now": 1798761600000,
+        "machine": {
+          "id": "3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11",
+          "name": "workbench"
+        },
+        "commands": [
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "signed": "{\"action\":\"type\",\"args\":{\"text\":\"Yes, go on.\\nThen run the tests: é, 漢, 🙂, \\\"quoted\\\" \\\\ and </script>\"},\"expiresAt\":1798761720000,\"id\":\"00000000-0000-4000-8000-000000000001\",\"key\":\"SzHiiVChp8B5YiORFNQ9Ov6fJR4swhEmf4N9_eRkl58\",\"machine\":\"3f0c1c7e-5a55-4b1e-9d0e-0a4f6f0c2b11\",\"nonce\":\"AQEBAQEBAQEBAQEBAQEBAQ\",\"session\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"type\":\"overlook.command\",\"v\":1,\"workspace\":\"8b1f4f3a-6a0e-4f7c-8a53-2f5f0d7f9c22\"}",
+            "signature": "QulhL8ao7S9M-8d2OX3_toFbt7-TkSim7u2krqtOJYfY-6zOx3QcK8ErAS9FD8ZPr1wJFB_RUvk7zR5QcovnYg"
+          }
+        ],
+        "jobs": [
+          {
+            "id": "job_bTE6b3V0Y29tZS0x",
+            "kind": "find_deploy",
+            "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "repo": "acme/shop",
+            "checkout": "shop",
+            "folder": "/home/pat/Projects/shop",
+            "deploys": [
+              {
+                "id": "dpl_1",
+                "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "at": 1798761000000
+              }
+            ]
+          }
+        ],
+        "watching": {
+          "wall": false,
+          "watched": [],
+          "focused": [
+            "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+          ],
+          "panels": true
+        },
+        "cursors": {
+          "board": "b:12",
+          "outcomes": "o:7"
+        },
+        "folders": [
+          {
+            "project": "c0a8012e-0000-4000-8000-000000000001",
+            "slug": "shop",
+            "name": "Shop",
+            "folder": "/home/pat/Projects/shop"
+          }
+        ],
+        "browsers": {
+          "waiting": [
+            {
+              "id": "Bexx8y8JAlWH68XM_kAcHpnt_4K6OqgF46rHKDBZOnw",
+              "publicKey": "BLWg7p2LTC2uE-ptcHYwoQuHd_Q3w_jLmlhCNH-CZiOGCy9c_4FQfjRcmTLM0j3elGqLLj9FfjY6TNtgEOzCpSM",
+              "label": "Safari on iOS",
+              "person": "pat@example.com"
+            }
+          ],
+          "ended": []
+        },
+        "everySeconds": 30,
+        "nudge": {
+          "url": "https://ref.supabase.co/realtime/v1",
+          "apikey": "public",
+          "channel": "m-random",
+          "event": "nudge"
+        },
+        "limits": {
+          "sessions": 100,
+          "bodyKb": 1024,
+          "perMinute": 180
+        },
+        "notice": null
+      }
+    },
+    "done": {
+      "request": "POST /work/{id}",
+      "send": {
+        "outcome": "done",
+        "result": {
+          "sent": true
+        }
+      },
+      "status": 200,
+      "answer": {
+        "v": 1
+      }
+    },
+    "refused": {
+      "request": "POST /work/{id}",
+      "send": {
+        "outcome": "refused",
+        "reason": "expired"
+      },
+      "status": 200,
+      "answer": {
+        "v": 1
+      }
+    },
+    "job": {
+      "request": "POST /work/{id}",
+      "send": {
+        "outcome": "done",
+        "deploy": "dpl_1"
+      },
+      "status": 200,
+      "answer": {
+        "v": 1
+      }
+    },
+    "unlink": {
+      "request": "POST /unlink",
+      "send": {},
+      "status": 200,
+      "answer": {
+        "v": 1,
+        "ended": true
+      }
+    },
+    "error": {
+      "request": "any",
+      "status": 401,
+      "answer": {
+        "error": "ended",
+        "message": "This machine was disconnected in Overlook."
+      }
+    }
+  }
+}
