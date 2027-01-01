@@ -40,6 +40,11 @@ function sessionHere() {
   return process.env.CLAUDE_CODE_SESSION_ID || null;
 }
 export const inClaude = () => !!(process.env.CLAUDECODE || sessionHere());
+/** The same of any agent: one is above this, or said so. */
+export function inAgent() {
+  if (inClaude()) return true;
+  return above.some((pid) => { try { return /^(?:claude|codex|gemini|qwen|\.?opencode|copilot|goosed?|kimi)/.test(path.basename(execFileSync('ps', ['-o', 'comm=', '-p', String(pid)], { encoding: 'utf8' }).trim())); } catch { return false; } });
+}
 
 /** Ask the tracker running here, with the owner's key or a session's. */
 export async function askHere(key, method, p, body, { ms = 45_000, headers = {}, none = 'claude-tracker is not running here' } = {}) {

@@ -1297,6 +1297,8 @@ ${c.bold}claude-tracker${c.reset} — local usage and rate-limit tracking for Cl
   ${c.bold}pool${c.reset} [list]|add <email>        spare sign-ins on this machine, to switch to
   ${c.bold}fallback${c.reset} [ask|auto|off]        go on with another provider once every account is out; off until set
   ${c.bold}board${c.reset} [<project>]|on|off|claude   tasks, results and messages its sessions share; off until turned on
+  ${c.bold}link${c.reset} <key id>               connect this machine to Overlook, from a line it shows you; off until then
+  ${c.bold}link${c.reset} --status|--level|--allow|--remove    what leaves, and which browsers it obeys; ${c.bold}unlink${c.reset} ends it
   ${c.bold}slack${c.reset} setup                   drive every session from Slack: a thread each
   ${c.bold}slack${c.reset} [status]|pair|on|off|remove|manifest
 
@@ -1305,7 +1307,7 @@ agents, GPU and CPU pool, re-written caches) · a cycle account · w switch wind
 space pause · ↑↓/jk scroll · f failover on/off · t account to switch to ·
 +/- threshold · s switch now (press twice) · e export accounts${c.reset}
 
-${c.dim}Data is read from your local Claude transcripts. Nothing leaves this machine except\nto machines you sync with, over ssh - and to Slack, if you set it up.${c.reset}
+${c.dim}Data is read from your local Claude transcripts. Nothing leaves this machine except\nto machines you sync with, over ssh - and to Slack or Overlook, if you set them up.${c.reset}
 `);
 }
 

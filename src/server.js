@@ -22,6 +22,7 @@ import { startPanes } from './panes.js';
 import { startBridge, bridgeStatus, readConfig as slackConfig } from './bridge.js';
 import { startDirector, directorKey, ownerKey } from './director.js';
 import { startFallback } from './fallback.js';
+import { startLink } from './link.js';
 import { boardInTurn } from './board.js';
 import { machine, mayDrive, remoteMachines } from './replica.js';
 import { checkDrives, peerOp } from './drive.js';
@@ -423,7 +424,7 @@ export async function serve({ port = 4785, open = false, refresh, fastRefresh, r
 
   // Syncing with other machines belongs to whichever process serves the port -
   // the one `sync serve` finds. Rows that arrive are settled a second at a time.
-  let control = null, drive = null;
+  let control = null, drive = null, link = null;
   if (web) {
     advert = advertise(port);
     let since = null, calls = null, settling = null;
@@ -465,6 +466,8 @@ export async function serve({ port = 4785, open = false, refresh, fastRefresh, r
     drive = startDriving({ sync: () => sync, log: (m) => (ui ? ui.reportError(m) : console.error(m)) });
     control = drive.control;
     onSend((title, message) => drive.bridge.notice(title, message));
+    // Linked to Overlook, if the owner linked this machine: nothing is sent otherwise.
+    link = startLink({ local: drive.director.linked, log: (m) => (ui ? ui.reportError(m) : console.error(m)) });
   }
 
   // Failing over is this process's too: every 20s, work out where sessions here
@@ -475,7 +478,7 @@ export async function serve({ port = 4785, open = false, refresh, fastRefresh, r
   const stopUpdates = web && !tui ? startUpdates({
     port, serial,
     cwds: () => [...runningEntries()].map(({ s }) => s.cwd),
-    idle: () => !cleaning() && !drive.acting(),
+    idle: () => !cleaning() && !drive.acting() && !link.acting(),
     newer: () => remoteMachines().some((m) => versionOf(m.build) === 'newer'),
   }) : null;
   if (web) {
@@ -522,6 +525,7 @@ export async function serve({ port = 4785, open = false, refresh, fastRefresh, r
     clearInterval(fullTimer);
     clearInterval(failTimer);
     stopUpdates?.();
+    link?.stop();
     drive?.stop();
     stopWatching();
     sync?.stop();

@@ -607,9 +607,11 @@ export function startMachineWatch({ surveys = true } = {}) {
   if (surveys) startSurveys(storageContext);
   if (surveys) startLanding(() => storageContext().recentDirs);
   startLending(() => storageContext().recentDirs);
-  if (surveys) startOutcomes({ dirs: () => [...storageContext().recentDirs, ...agentDirs()], directorProfiles });
+  if (surveys) startOutcomes({ dirs: workedIn, directorProfiles });
 }
 
+/** Every folder a session of any agent ran in this month. */
+export const workedIn = () => [...storageContext().recentDirs, ...agentDirs()];
 const agentDirs = () => db().prepare('SELECT DISTINCT cwd FROM agent_sessions WHERE last_ts >= ? AND cwd IS NOT NULL').all(Date.now() - 30 * 86400e3).map((r) => r.cwd);
 
 /** What the storage survey needs: the running sessions, and every folder a session ran in this month. */

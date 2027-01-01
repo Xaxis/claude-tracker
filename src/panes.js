@@ -284,6 +284,9 @@ const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { retu
 const real = (p) => { try { return fs.realpathSync(p); } catch { return p; } };
 const tildeOf = (p) => (p === HOME || p.startsWith(`${HOME}/`) ? `~${p.slice(HOME.length)}` : p);
 
+/** The folders projects are kept in, by custom. */
+export const PROJECT_ROOTS = ['Projects', 'projects', 'Code', 'code', 'src', 'dev', 'work', 'repos'].map((n) => path.join(HOME, n));
+
 /**
  * The folder a launch names. A path is taken as it is, from home when it is
  * relative; a bare name is looked for in the folders projects are kept in -
@@ -304,7 +307,7 @@ export function resolveDir(dir, workDirs = []) {
       if (parent && parent !== HOME && parent !== '/' && !parent.startsWith(os.tmpdir())) used.set(parent, (used.get(parent) ?? 0) + 1);
     }
     roots.push(...[...used].sort((a, b) => b[1] - a[1]).map(([r]) => r));
-    roots.push(...['Projects', 'projects', 'Code', 'code', 'src', 'dev', 'work', 'repos'].map((n) => path.join(HOME, n)));
+    roots.push(...PROJECT_ROOTS);
   }
   const found = new Map();   // real path -> as found
   for (const r of roots) {

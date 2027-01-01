@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { Readable } from 'node:stream';
 import { DATA_DIR, HOME, ensureDataDir } from './paths.js';
 import { db, getMeta, setMeta } from './db.js';
 import { onServer, parseKeys } from './panes.js';
@@ -888,10 +889,7 @@ export function startDirector({ hands, log = () => {} }) {
    * terminal would have shown them - `from: 'transcript'`, and nothing to press.
    */
   async function screenOf(s, ansi) {
-    if (!s.pane) {
-      const t = await turnIndex(s.sessionId);
-      return asScreen(t ? (await turnsOf(s, Math.max(0, t.starts.length - SCREEN_TURNS), SCREEN_TURNS)).turns : [], ansi);
-    }
+    if (!s.pane) return asScreen(await latestTurns(s, SCREEN_TURNS), ansi);
     const r = await hands.act({ op: 'screen', sessionId: s.sessionId, ...(ansi ? { ansi: true } : {}) });
     return { text: r.screen.text, ...(ansi ? { ansi: r.screen.ansi ?? null } : {}), choices: choicesOf(r.screen) };
   }
@@ -902,6 +900,12 @@ export function startDirector({ hands, log = () => {} }) {
     // The newest turn is done once the session has stopped working on it.
     for (const turn of turns) turn.done = turn.n < t.starts.length || (s.status !== 'busy' && s.status !== 'waiting');
     return { turns, next: turns.at(-1)?.n ?? after };
+  }
+
+  /** Its last `n` turns. */
+  async function latestTurns(s, n) {
+    const t = await turnIndex(s.sessionId);
+    return t ? (await turnsOf(s, Math.max(0, t.starts.length - n), n)).turns : [];
   }
 
   /** Typed at its keyboard: nothing posted, nothing held for a prompt, nothing waited for. */
@@ -1139,8 +1143,7 @@ export function startDirector({ hands, log = () => {} }) {
     throw new Refused(401, 'a key is needed: Authorization: Bearer <~/.claude/tracker/director.key>');
   }
 
-  async function route(req, res, url) {
-    const as = allowed(req, url);
+  async function route(req, res, url, as = allowed(req, url)) {
     const owner = as === 'owner';
     const parts = url.pathname.replace(/^\/api\/director\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
     const [a, id, op] = parts;
@@ -1323,6 +1326,26 @@ export function startDirector({ hands, log = () => {} }) {
     throw new Refused(404, 'not found');
   }
 
+  /**
+   * For Overlook, where this machine is linked to it (link.js): what the owner's
+   * key gets, by the same way in and with the same refusals, for this machine's
+   * own sessions.
+   */
+  const linked = {
+    /** Those running here; null before the first look at them, which is not none. */
+    async sessions() {
+      wantedAt = Date.now();
+      const all = await list(true);
+      return hands.sessions() && Promise.all(all.map((s) => describe(s)));
+    },
+    turns: async (id, n) => latestTurns(await find(id), n),
+    ask(method, parts, { body: sent, query = {} } = {}) {
+      wantedAt = Date.now();
+      const req = Object.assign(Readable.from(sent ? [Buffer.from(JSON.stringify(sent))] : []), { method, headers: {} });
+      return route(req, null, { pathname: `/api/director/${parts.map(encodeURIComponent).join('/')}`, searchParams: new URLSearchParams(query) }, 'owner');
+    },
+  };
+
   /** What going on with another provider needs of the sessions here (fallback.js). */
   const carry = {
     owns,
@@ -1368,6 +1391,7 @@ export function startDirector({ hands, log = () => {} }) {
     },
     attach(b, f) { bridge = b; fallback = f; },
     carry,
+    linked,
     firstTyped,
     /** A synced machine's request, over the sync link, for the owner at the console there. */
     console: forPeer,
