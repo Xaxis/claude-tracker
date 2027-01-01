@@ -28,7 +28,7 @@ claude-tracker unlink                    disconnect, whether or not Overlook can
 
 const LEAVES = {
   state: 'which sessions run here, whether each works, waits or is idle, its folder\'s name, how full its context is, and its cost',
-  conversation: 'their titles, folders, questions and latest turns, the providers here, your fallback and board settings, the board, the outcome log, and the names of your project folders',
+  conversation: 'their titles, folders, questions and latest turns, the providers here, your fallback and board settings, the board, the outcome log, and the names of your project folders; while someone looks at Overlook\'s Machine page, what uses this machine and how full your accounts are, without their names',
   screen: 'no more than that for now, as live terminals are not built yet',
 };
 /** All that leaves at a level, in words: each has what is in those before it. */

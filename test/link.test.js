@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fakeBrowser } from '../fakes/overlook.js';
+import { extras, misfits } from '../fakes/schema.js';
 
 /* A linked machine's parts by themselves: what may leave it at each level, what git is asked, and what is kept on the disk. */
 
@@ -15,6 +16,8 @@ fs.mkdirSync(process.env.HOME);
 process.on('exit', () => fs.rmSync(root, { recursive: true, force: true }));
 const { leaves, findDeploy } = await import('../src/link.js');
 const S = await import('../src/link-store.js');
+const { shape } = await import('../src/link-panels.js');
+const SCHEMA = JSON.parse(fs.readFileSync(new URL('fixtures/machine-state.schema.json', import.meta.url), 'utf8'));
 
 /** Every text in some data. */
 const texts = (v) => (typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => [k, ...texts(x)]) : []);
@@ -30,7 +33,7 @@ const planted = () => {
       startedAt: 1e12, lastActivityAt: 2e12, machine: { id: 'MARK-mid', name: 'MARK-mname' }, screen: 'MARK-screen' }],
     turns: [{ id: 'MARK-tid', path: 'MARK-tpath', turns: [{ n: 1, at: 1e12, prompt: 'MARK-prompt', answer: 'MARK-answer', tools: [{ verb: 'MARK-verb', what: 'MARK-what', raw: 'MARK-traw' }], error: { kind: 'MARK-error', text: 'MARK-etext' }, raw: 'MARK-turnraw' }] }],
     providers: [{ id: 'MARK-provider' }], boardSettings: { 'MARK-bproject': { on: true } }, fallback: { settings: 'MARK-fsettings', moves: ['MARK-moves'], machine: 'MARK-fmachine' },
-    checkouts: ['MARK-checkout'], folders: [{ project: 'p', folder: 'MARK-pfolder' }],
+    panels: { at: 1, x: 'MARK-panels' }, checkouts: ['MARK-checkout'], folders: [{ project: 'p', folder: 'MARK-pfolder' }],
     board: { machine: 'MARK-bmachine', next: 'MARK-bnext', entries: ['MARK-entry'] }, outcomes: { machine: 'MARK-omachine', next: 'MARK-onext', outcomes: ['MARK-outcome'] },
   };
 };
@@ -46,7 +49,7 @@ test('at "state", only that a session exists, how it stands, its folder\'s name,
 
 test('at "conversation", what the contract names and nothing else; "screen" adds nothing yet', () => {
   const want = [...STATE, 'parent', 'name', 'title', 'wtitle', 'wtext', 'choice', 'tid', 'prompt', 'answer', 'verb', 'what', 'error', 'provider', 'bproject',
-    'fsettings', 'moves', 'checkout', 'pfolder', 'bnext', 'entry', 'onext', 'outcome'].sort();
+    'fsettings', 'moves', 'panels', 'checkout', 'pfolder', 'bnext', 'entry', 'onext', 'outcome'].sort();
   for (const level of ['conversation', 'screen']) assert.deepEqual(marks(leaves(level, planted())), want, level);
 });
 
@@ -68,6 +71,53 @@ test('what is sent fits what Overlook reads, and a key in it is blanked', () => 
   assert.ok(s.waiting.choices.every((c) => c.key.length <= 4 && c.label.length <= 500));
   assert.equal(s.context, null, 'a context with no percent is one Overlook would drop the session for');
   assert.equal(turns[0].turns[0].prompt, 'use [a key] for it');
+});
+
+test('what is sent is in the shape Overlook says it reads, however large it is here', () => {
+  const all = planted();
+  Object.assign(all.sessions[0], { id: 'a', title: 'x'.repeat(5000), name: 'n'.repeat(900), waiting: { title: 't'.repeat(900), text: 'y'.repeat(50_000), choices: Array(20).fill({ key: '10000', label: 'z'.repeat(900) }) } });
+  all.turns = [{ id: 'a', turns: [{ n: 1, at: 1e12, prompt: 'p'.repeat(9000), answer: null, tools: Array(50).fill({ verb: 'v'.repeat(90), what: 'w'.repeat(900) }), error: { kind: 'e'.repeat(90), resetsAt: 5 } }] }];
+  delete all.panels;
+  for (const level of S.LEVELS) assert.deepEqual(misfits(SCHEMA, leaves(level, all)), [], level);
+  assert.ok(misfits(SCHEMA, { sessions: [{ id: '', state: 'odd', cwd: 5 }] }).length >= 4, 'and the checker finds what does not');
+});
+
+/** What the dashboards know, with a mark in every text that names an account, a person or another machine. */
+function dashboards() {
+  const limit = { type: 'five_hour', label: 'Session (5h)', active: true, percent: 41.6, end: 9e12, confidence: 'exact', exhaustsAt: null };
+  const account = (id, over = {}) => ({ accountUuid: id, label: `MARK-${id}`, email: `MARK-${id}@example.com`, isCurrent: id === 'mine', limits: [limit], available: { now: true }, billing: { end: 9e12, spend: { cost: 12.3 } }, plan: { plan: 'Max 20x', usd: 200 }, ...over });
+  const job = { id: 'j1', project: 'MARK-lentproject', cmd: 'MARK-lentcmd', from: 'MARK-from', on: 'MARK-on', since: 1, cores: 2 };
+  return {
+    me: { id: 'box', name: 'box' }, here: new Set(['mine', 'spare']),
+    profiles: [{ dir: '~/.claude', isDefault: true }, { dir: '~/.claude-MARK-profile', isDefault: false }],
+    switches: [{ ts: 5, profile: '/x/.claude-MARK-profile', from_account: 'mine', to_account: 'gone', status: 'switched' }],
+    ov: {
+      accounts: [account('mine'), account('spare'), account('theirs')], recommendation: { accountUuid: 'spare', label: 'MARK-rec', headroom: 58, exact: true, profile: '~/.claude-MARK-pool' },
+      sync: { machines: [{ name: 'MARK-peer' }] },
+      failover: { mode: 'auto', at: 90, remote: [{ machine: 'MARK-peer', entries: [{ profile: 'MARK-pp' }] }], recent: [{ from: 'MARK-rf' }],
+        plan: { entries: [{ profile: '~/.claude-MARK-profile', label: 'MARK-el', email: 'MARK-ee', account: 'mine', level: 120, at: 90, sessions: 2, target: { accountUuid: 'spare', label: 'MARK-tl', room: 58 } }], notices: [{ level: 'bad', text: 'MARK-notice', fix: 'pool add MARK-fix' }] } },
+    },
+    m: {
+      at: 7, cpu: { cores: 8, busy: null, demand: 3.14159 }, mem: { total: 16e9, used: 5e9 }, gpu: null, priority: { set: true, by: 'MARK-by', updated: 5 },
+      lending: { name: 'box', on: true, cores: 4, memGb: 8, max: { cores: 8, memGb: 16 }, state: 'odd', why: 'MARK-why', using: {}, jobs: [job], away: [{ ...job, project: 'shop', cmd: 'make for sam.o@example.com' }], homes: [{ name: 'MARK-home', answers: true }], by: 'MARK-lby', optedIn: ['shop'] },
+      projects: [{ name: 'shop', label: 'shop', tier: 'high', cores: 1, mem: 1e9, procs: 3, sessions: [{ sessionId: 's1', name: 'mail sam@example.com', status: 'busy', cwd: 'MARK-cwd' }], jobs: [{ cmd: 'MARK-job' }], waits: [{ pid: 5, why: 'the load', session: null }], leftovers: [{ unit: 'MARK-unit' }] }],
+      others: [{ name: 'Desktop', cores: 1, mem: 1, top: [{ comm: 'MARK-comm' }] }], history: { points: [{ t: 5, busy: 1, demand: 2, by: { 'MARK-hist': 1 } }] },
+    },
+  };
+}
+test('the panels are in the shape Overlook says, with no account, person or other machine named in them', () => {
+  const p = shape(dashboards());
+  assert.deepEqual(misfits(SCHEMA.properties.panels, p), []);
+  assert.deepEqual(extras(SCHEMA.properties.panels, p), []);
+  assert.doesNotMatch(JSON.stringify(p), /MARK|@|theirs/);
+  assert.deepEqual(p.accounts.map((a) => [a.label, a.current, a.windows[0].percent, a.cycleCost]), [['Account 1', true, 42, null], ['Account 2', false, 42, null]]);
+  assert.equal(p.use.label, 'Account 2');
+  assert.deepEqual(p.failover.entries[0].target, { label: 'Account 2', room: 58 });
+  assert.equal(p.failover.entries[0].profile, 'profile 2');
+  assert.deepEqual([p.failover.switches[0].from, p.failover.switches[0].to], ['Account 1', 'another account']);
+  assert.equal(p.machines[0].projects[0].sessions[0].name, 'mail [an address]');
+  const none = shape({ ...dashboards(), m: null, here: new Set(), ov: { accounts: [], recommendation: null, failover: {} } });
+  assert.deepEqual(misfits(SCHEMA.properties.panels, none), []);
 });
 
 /* --- git ------------------------------------------------------------------------- */

@@ -872,7 +872,7 @@ for you by mistake; it is no wall against one set on it, which runs as you do.
 | `--level` | What is sent |
 |---|---|
 | `state` | which sessions run, whether each works, waits or is idle, its folder's name, how full its context is, and its cost. Also this machine's name, the tracker's version and which browsers it obeys |
-| `conversation` (unless you say otherwise) | also each session's name, title, folder, times and the question it waits on; the latest turns of one somebody has open; the providers here; fallback and board settings; the board and the outcome log; the names of your project folders |
+| `conversation` (unless you say otherwise) | also each session's name, title, folder, times and the question it waits on; the latest turns of one somebody has open; the providers here; fallback and board settings; the board and the outcome log; the names of your project folders. While somebody has Overlook's Machine page open, also what uses this machine's cores, memory and GPU, and how full each account signed in here is, as "Account 1" and "Account 2" |
 | `screen` | the same as `conversation` for now: live terminals are not built yet |
 
 It goes over HTTPS, and Overlook can read it. Sign-ins, account names, your keys

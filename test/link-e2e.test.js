@@ -9,6 +9,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { fakeBrowser, fakeOverlook } from '../fakes/overlook.js';
 import { canonical } from '../src/signed.js';
+import { misfits } from '../fakes/schema.js';
 
 /*
  * A machine linked to Overlook, end to end: the command at a real terminal (a
@@ -258,10 +259,18 @@ test('a browser sees, types into, answers, starts and stops sessions', t.opts, a
   fs.mkdirSync(asks);
   fs.writeFileSync(path.join(asks, '.fake-start'), JSON.stringify({ then: 'ask' }));
   const stuck = await said(O.send('start', { args: { cwd: asks } }), 40_000);
-  assert.equal(stuck.outcome, 'failed');
-  assert.match(stuck.error, /tmux session new-one, pane %\d+, and asks something before it starts/);
-  const pane = /pane (%\d+)/.exec(stuck.error)[1];
+  const { pane, tmux: where, asks: q } = stuck.result;
+  assert.equal(stuck.outcome, 'done');
+  assert.match(pane, /^%\d+$/);
+  assert.equal(where, 'new-one');
+  assert.match(q.text, /Is this a project you trust/);
+  assert.deepEqual(q.choices, [{ key: '1', label: 'Yes, I trust this folder' }, { key: '2', label: 'No, exit' }]);
   assert.match((await said(O.send('answer_start', { args: { pane, choice: 2 } }))).error, /ended before it started/);
+  const again = await said(O.send('start', { args: { cwd: asks } }), 40_000);
+  const up = await said(O.send('answer_start', { args: { pane: again.result.pane, choice: 1 } }), 40_000);
+  assert.equal(up.outcome, 'done', up.error);
+  await until('it listed', () => shown(up.result.session));
+  assert.equal((await said(O.send('stop', { session: up.result.session }))).outcome, 'done');
   assert.match((await said(O.send('start', { args: { cwd: 'nowhere-at-all' } }))).error, /no folder called nowhere-at-all/);
 });
 
@@ -429,6 +438,9 @@ test('at "state", nothing said or shown leaves, and Overlook is told the level',
   const r = await said(O.send('type', { session: t.id, args: { text: 'x' } }));
   assert.deepEqual(r, { outcome: 'failed' }, 'why may quote the screen');
   await said(O.send('choice', { session: t.id, args: { choice: 2 } }));
+  const q = await said(O.send('start', { args: { cwd: path.join(home, 'Projects', 'new-one') } }), 40_000);
+  assert.deepEqual(q, { outcome: 'done', result: { asks: null } });
+  O.watching = { ...O.watching, panels: true };
   O.jobs = [{ id: 'job_aa', kind: 'find_deploy', commit: 'a'.repeat(40), deploys: [] }];
   await sleep(1500);
   const sent = JSON.stringify(O.asked.slice(from).map((a) => a.body));
@@ -440,6 +452,17 @@ test('at "state", nothing said or shown leaves, and Overlook is told the level',
   assert.match((await cli(['link', '--level', 'conversation'], { CLAUDECODE: '1' })).text, /not for an agent/);
   assert.match(await ran('link', '--level', 'conversation'), /ended 0/);
   await until('the rest again', () => O.states.at(-1).level === 'conversation' && O.now.checkouts);
+  // Someone looks at the machine's page: what uses it, and its accounts with no name.
+  const p = await until('the panels', () => O.now.panels);
+  assert.equal(p.machines[0].here, true);
+  assert.ok(p.machines[0].cpu.cores > 0);
+  assert.deepEqual(p.accounts.map((a) => a.label), ['Account 1']);
+  O.watching = { ...O.watching, panels: false };
+  await sleep(1500);
+  const told = O.states.length;
+  await said(O.send('ping'));
+  await sleep(1000);
+  assert.ok(O.states.slice(told).every((x) => !x.panels), 'only while it is looked at');
   // What no level lets out.
   const all = JSON.stringify(O.asked.map((a) => a.body));
   assert.ok(all.includes('MARK-prompt'));
@@ -606,4 +629,10 @@ test('unlinked, nothing more is sent or obeyed, with Overlook away or there', t.
   await sleep(1500);
   assert.equal(O.asked.length, from);
   assert.ok((await owner('GET', '/sessions')).sessions.some((s) => s.id === t.id));
+});
+
+test('all it said of itself was in the shape Overlook reads', t.opts, () => {
+  const schema = JSON.parse(fs.readFileSync(path.join(REPO, 'test', 'fixtures', 'machine-state.schema.json'), 'utf8'));
+  assert.ok(O.states.length > 20 && O.states.some((s) => s.turns?.length) && O.states.some((s) => s.panels));
+  for (const s of O.states) assert.deepEqual(misfits(schema, s), []);
 });

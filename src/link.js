@@ -6,6 +6,7 @@ import { kept } from './board.js';
 import { db } from './db.js';
 import { isLoopback } from './hosts.js';
 import { gitTop } from './machine.js';
+import { panels } from './link-panels.js';
 import { PROJECT_ROOTS } from './panes.js';
 import { REPO_DIR } from './paths.js';
 import { machine } from './replica.js';
@@ -34,8 +35,9 @@ const SECOND = QUICK ? QUICK / 3 : 1000; // of what Overlook says to wait betwee
 const AGAIN = QUICK ? 200 : 5000, AGAIN_MOST = QUICK ? 1000 : 5 * 60_000;   // after a failure, doubling
 const SAY_ALL = 60_000;                  // what runs here is said again this often, changed or not
 const PROVIDERS = 10 * 60_000, FOLDERS = 60_000, PAGES = QUICK || 30_000, PAGE = 100;
+const PANELS = QUICK || 5000;             // between panels, while someone looks at them
 const TURNS = 8, FOCUSED = 3;
-const GIT_MS = 20_000;
+const GIT_MS = 20_000, ANSWERED_MS = 30_000;
 
 /* --- what leaves --------------------------------------------------------------- */
 
@@ -61,6 +63,7 @@ const turn = (t) => ({
 });
 const OPEN = {
   turns: (v) => v.map((x) => ({ id: x.id, turns: x.turns.map(turn) })),
+  panels: (v) => v,                      // made for it, in link-panels.js
   providers: (v) => v, boardSettings: (v) => v, fallback: ({ settings, moves }) => ({ settings, moves }),
   checkouts: (v) => v, folders: (v) => v,
   board: ({ next, entries }) => ({ next, entries }), outcomes: ({ next, outcomes }) => ({ next, outcomes }),
@@ -127,7 +130,7 @@ export function startLink({ local, log = () => {} }) {
 
   const begin = (link) => ({
     link, due: 0, workAt: 0, toldAt: 0, tellAt: 0, tellFails: 0, unsaid: null, fails: 0, since: null, error: null, notice: null, dropped: '',
-    said: new Map(), level: null, focused: [], wall: false, cursors: {}, caps: {}, pagesAt: 0, folders: [],
+    said: new Map(), level: null, focused: [], wall: false, panels: false, panelsAt: 0, cursors: {}, caps: {}, pagesAt: 0, folders: [],
     handed: new Map(),    // command id -> { signed, outcome }, null until there is one: the same again is answered the same
     owed: new Map(),      // command or job id -> what to answer
     turns: new Map(),     // what is being done, by session: in the order asked
@@ -273,7 +276,7 @@ export function startLink({ local, log = () => {} }) {
 
   async function tell(me) {
     const now = Date.now();
-    const busy = me.focused.length || me.wall || me.more;
+    const busy = me.focused.length || me.wall || me.panels || me.more;
     // Never more than half the calls its plan allows.
     const pace = Math.max(busy ? TICK : TICK * 5, QUICK ? 0 : 120_000 / between(me.caps.perMinute, 10, 6000, 60));
     if (now - me.toldAt < pace) return;
@@ -293,6 +296,10 @@ export function startLink({ local, log = () => {} }) {
       const ids = me.focused.filter((id) => sessions.some((s) => s.id === id)).slice(0, FOCUSED);
       all.turns = await Promise.all(ids.map(async (id) => ({ id, turns: await local.turns(id, TURNS).catch(() => []) })));
     }
+    if (open && me.panels && now - me.panelsAt >= PANELS) {
+      me.panelsAt = now;
+      try { all.panels = panels(); } catch (err) { log(`Overlook: panels: ${err.message}`); }
+    }
     const body = leaves(level, all);
     const news = {};
     for (const [k, v] of Object.entries(body)) {
@@ -302,7 +309,7 @@ export function startLink({ local, log = () => {} }) {
     }
     const room = between(me.caps.bodyKb, 64, 8192, 256) * 1024 * 0.9;
     let size = Buffer.byteLength(JSON.stringify(body));
-    for (const k of ['turns', 'checkouts', 'providers', 'fallback']) if (size > room && body[k]) { delete body[k]; delete news[k]; size = Buffer.byteLength(JSON.stringify(body)); }
+    for (const k of ['turns', 'panels', 'checkouts', 'providers', 'fallback']) if (size > room && body[k]) { delete body[k]; delete news[k]; size = Buffer.byteLength(JSON.stringify(body)); }
     if (open && (me.more || now - me.pagesAt > PAGES)) {
       me.more = false;
       me.pagesAt = now;
@@ -339,6 +346,7 @@ export function startLink({ local, log = () => {} }) {
     me.caps = w.limits ?? me.caps;
     me.focused = list(w.watching?.focused);
     me.wall = !!w.watching?.wall;
+    me.panels = w.watching?.panels === true;
     me.folders = list(w.folders);
     me.notice = w.notice ? shown(w.notice, 300) : null;
     for (const id of list(w.browsers?.ended)) forget(id);
@@ -399,10 +407,14 @@ export function startLink({ local, log = () => {} }) {
     me.turns.set(lane, mine);
   }
 
-  /** What is told of something done: never what a screen shows. */
+  /** What is told of something done: never what a screen shows, but for the question a start stopped on, and at "state" only that there is one. */
   const resultOf = (r) => ({
     ...Object.fromEntries(['sent', 'queued', 'held'].filter((k) => r?.[k] != null).map((k) => [k, !!r[k]])),
     ...(typeof r?.session === 'string' ? { session: r.session } : {}),
+    ...(!r?.asks ? {} : levelOf() === 'state' ? { asks: null } : {
+      pane: r.pane, ...(r.tmux ? { tmux: text(r.tmux, 200) } : {}),
+      asks: { text: text(r.asks.text, 4000) ?? '', choices: r.asks.choices.slice(0, 9).map((c) => ({ key: text(c.key, 4), label: text(c.label, 500) })) },
+    }),
   });
 
   async function act({ action, session, args }, by) {
@@ -413,7 +425,7 @@ export function startLink({ local, log = () => {} }) {
       case 'keys': case 'choice': await post(['sessions', session, 'keys'], args); return {};
       // Its New session is Claude Code's, and says no other.
       case 'start': return started(await post(['sessions'], { ...args, provider: 'claude-code' }));
-      case 'answer_start': return started(await post(['launches', args.pane, 'keys'], { choice: args.choice }));
+      case 'answer_start': return answered(args.pane, await post(['launches', args.pane, 'keys'], { choice: args.choice }));
       case 'board': await post(['board', 'settings'], args); return {};
       case 'fallback': await post(['fallback'], args); return {};
       case 'fallback_move': await post(['fallback', args.id], { move: args.move }); return {};
@@ -421,10 +433,20 @@ export function startLink({ local, log = () => {} }) {
       default: throw new Error(`${action}: not done here`);
     }
   }
-  /** A start that stopped on a question is no session yet, and the contract has no word for it: said, with the question. */
+  const asking = new Map();   // pane -> the tmux session of a start that asked there
+  /** A start, as it stands: up, on a question, or still coming. */
   function started(r) {
-    const asks = r.asks?.text ?? (r.state === 'asking' ? r.text : null);
-    if (asks) throw new Error(`It is in tmux${r.tmux ? ` session ${r.tmux}` : ''}${r.pane ? `, pane ${r.pane}` : ''}, and asks something before it starts: ${asks.split('\n').map((l) => l.trim()).filter(Boolean).slice(-6).join(' / ')}`);
+    if (r.asks) { asking.set(r.pane, r.tmux); return { pane: r.pane, tmux: r.tmux, asks: r.asks }; }
+    return r.id ? { session: r.id } : {};
+  }
+  /** One answered: followed until it is up, asks again, or has ended. */
+  async function answered(pane, r) {
+    for (const end = Date.now() + ANSWERED_MS; r.state === 'starting' && Date.now() < end;) {
+      await new Promise((ok) => setTimeout(ok, 500));
+      r = await local.ask('GET', ['launches', pane]);
+    }
+    if (r.state === 'asking') return { pane, tmux: asking.get(pane), asks: { text: r.text, choices: r.choices } };
+    if (r.state !== 'starting') asking.delete(pane);
     if (r.state === 'ended') throw new Error(r.why);
     return r.id ? { session: r.id } : {};
   }
