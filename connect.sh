@@ -235,6 +235,7 @@ overlook_connect() {
   if [ "$os" != Darwin ] && [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null </dev/null)" = no ]; then
     say 'It stops when you log out of this machine, and starts when you log in. To keep it running:' '  loginctl enable-linger' ''
   fi
+  say 'It does not update itself. To have it do so:' "  $name update on" ''
   say 'To remove all of it:' "  $name unlink" "  $name service uninstall" "  rm -rf $(short "$bin") $(short "$dir") $(short "$data")"
   exit "$linked"
 }

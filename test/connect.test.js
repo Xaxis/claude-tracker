@@ -136,6 +136,7 @@ for (const shell of SHELLS) {
     const text = await connected(t);
     assert.match(text, /Connected to Acme/);
     assert.match(text, /ended 0/);
+    assert.match(text, /does not update itself.*\n\s+~\/\.local\/bin\/claude-tracker update on/);
     assert.match(text, /To remove all of it:\n\s+~\/\.local\/bin\/claude-tracker unlink\n.*service uninstall\n\s+rm -rf ~\/\.local\/bin\/claude-tracker ~\/claude-tracker ~\/\.claude\/tracker/);
     if (process.env.CONNECT_SHOW) console.log(text);
     for (const end = Date.now() + 20_000; !O.now.level && Date.now() < end;) await sleep(50);

@@ -45,7 +45,7 @@ them up.
 
 ## Install
 
-Node 22.5 or newer. No dependencies to install.
+Node 22.13 or newer. No dependencies to install.
 
 ```sh
 git clone https://github.com/Xaxis/claude-tracker
@@ -867,8 +867,8 @@ yourself. Where it isn't, it says what it will do and asks once; then it clones
 this repository into `~/claude-tracker`, puts the command in `~/.local/bin`, starts
 the login service, and goes on to `link`. It needs git, tmux and Node.js 22.13 or
 newer, and systemd user services on Linux. If one is missing it says what to run for
-it and stops, with nothing changed. It uses no sudo, and ends by saying how to
-remove all of it. If it fails half way it says what is there and how to undo it, and
+it and stops, with nothing changed. It uses no sudo, and ends by saying how to have
+it update itself, which it doesn't by default, and how to remove all of it. If it fails half way it says what is there and how to undo it, and
 the same line run again goes on from there.
 
 `link` does the rest.
