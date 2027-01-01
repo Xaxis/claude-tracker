@@ -858,8 +858,20 @@ In Overlook, **Settings → Machines → Connect a machine** makes a key in that
 browser and shows a line to run here, with the key's id in it:
 
 ```sh
-claude-tracker link <key id>
+curl -fsSL https://overlook.technology/connect | sh -s -- <key id>
 ```
+
+That is [`connect.sh`](connect.sh). Where claude-tracker is installed already it
+changes nothing and runs `claude-tracker link <key id>`, which you can also type
+yourself. Where it isn't, it says what it will do and asks once; then it clones
+this repository into `~/claude-tracker`, puts the command in `~/.local/bin`, starts
+the login service, and goes on to `link`. It needs git, tmux and Node.js 22.13 or
+newer, and systemd user services on Linux. If one is missing it says what to run for
+it and stops, with nothing changed. It uses no sudo, and ends by saying how to
+remove all of it. If it fails half way it says what is there and how to undo it, and
+the same line run again goes on from there.
+
+`link` does the rest.
 
 It shows a code. Press Connect in Overlook if the page shows the same one. This
 machine then checks that the browser in your line is the one that signed, shows
@@ -1097,7 +1109,7 @@ scripts/release keygen ~/.config/claude-tracker/release.pem   # once: asks a pas
 scripts/release                                               # sign the commit here as the next release, and push its tag
 ```
 
-*Starting:* put the public half in `keys`, commit, push. Every machine updates to
+*Starting:* put the public half in `keys`, and in `KEYS` at the top of `connect.sh`, commit, push. Every machine updates to
 that commit as it always has, and from there takes only signed ones; the first is
 `scripts/release` on that commit or a later one. *Changing keys:* release a version
 with both, signed with the old one, then sign with the new one and drop the old
@@ -1622,6 +1634,7 @@ depend on your own usage history.
 | `src/slack.js` | Slack's Web API and Socket Mode, and Markdown as Slack shows it |
 | `src/bridge.js` | a thread per session in Slack, and replies typed back in |
 | `src/director.js` | the local API a service drives sessions through, the events it hears, and your key's reach to synced machines |
+| `connect.sh` | the line Overlook shows for a new machine: installs this where it isn't, then `link` |
 | `src/link.js` | this machine's side of Overlook: what it sends at each level, and the signed commands it does |
 | `src/link-client.js` | `claude-tracker link` and `unlink`: connecting, and whom it obeys |
 | `src/link-store.js` | what a linked machine keeps on disk, and how it calls Overlook |
