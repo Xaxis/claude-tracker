@@ -273,7 +273,7 @@ async function probe(port, timeout = 800) {
   }
 }
 
-export async function serve({ port = 4785, open = false, refresh, fastRefresh, afterSync, tui = true, web = true, notifications = true }) {
+export async function serve({ port = 4785, open = false, refresh, fastRefresh, resettle, afterSync, tui = true, web = true, notifications = true }) {
   // Refreshes share one database connection and ingest in chunked transactions
   // that span awaits, so two must never interleave. Everything that writes goes
   // through this queue, one at a time.
@@ -291,7 +291,7 @@ export async function serve({ port = 4785, open = false, refresh, fastRefresh, a
   if (tui && await probe(port, 3000) === 'tracker') return follow(`http://127.0.0.1:${port}`);
 
   // Bring the database current before accepting requests.
-  await serial(() => refresh({ quiet: true, reattribute: 'all' }));
+  const { owed } = await serial(() => refresh({ quiet: true, reattribute: 'start' }));
 
   let advert = null;
   const server = http.createServer((req, res) => {
@@ -535,6 +535,9 @@ export async function serve({ port = 4785, open = false, refresh, fastRefresh, a
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
+
+  if (owed) resettle(serial).then((a) => { if (a.changed) push({ reason: 'resettled' }); })
+    .catch((err) => (ui ? ui.reportError(err.message) : console.error('settling the history failed:', err.message)));
 
   if (open && addr) exec(`open ${addr}`);
 

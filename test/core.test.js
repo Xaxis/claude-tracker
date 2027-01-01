@@ -15,7 +15,7 @@ const { costOf, modelInfo, modelLabel, repriceSql } = await import('../src/prici
 const { buildWindows, currentWindow, resetWindowCache, FIVE_HOUR, SEVEN_DAY } = await import('../src/windows.js');
 const { invalidateAggregates } = await import('../src/aggregates.js');
 const { calibrateAll, capacityFor } = await import('../src/calibrate.js');
-const { attributeSessions, attributeEvents } = await import('../src/accounts.js');
+const { attributeSessions, attributeEvents, attributeHistory, settledUnderTheseRules } = await import('../src/accounts.js');
 
 process.on('exit', () => {
   try { closeDb(); fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* best effort */ }
@@ -656,6 +656,36 @@ test('a session that follows a /login bills each account for its own part', () =
   attributeEvents({ all: true });
   assert.equal(acctOf('before'), 'old');
   assert.equal(acctOf('after'), 'new', 'calls after the switch must not stay on the old account');
+});
+
+test('the whole history is settled a page at a time while other work goes on, and is not owed twice under the same rules', async () => {
+  reset();
+  db().exec("DELETE FROM meta WHERE key = 'attribution_rules'");
+  const dir = '/home/me/.claude';
+  const t0 = Date.UTC(2026, 8, 11, 13, 0);
+  db().prepare("INSERT INTO accounts (account_uuid, email) VALUES ('mine', 'mine@x.com')").run();
+  db().prepare('INSERT INTO sessions (session_id, first_ts, last_ts, config_dir) VALUES (?,?,?,?)').run('s', t0, t0 + HOUR, dir);
+  db().prepare("INSERT INTO identity_points (session_id, ts, email, source) VALUES ('s', ?, 'mine@x.com', 'context')").run(t0);
+  rawEvent('seed', 's', t0 + 1, dir);
+  const cols = db().prepare("SELECT name FROM pragma_table_info('events') WHERE name NOT IN ('call_id', 'ts', 'account_uuid')").all().map((c) => c.name).join(', ');
+  // More than two pages, each call on an account it was never on; the last ones are recent.
+  db().exec(`WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM n WHERE i < 45000)
+    INSERT INTO events (call_id, ts, account_uuid, ${cols}) SELECT 'c' || i, ${t0} + i, 'wrong', ${cols} FROM n, events WHERE call_id = 'seed'`);
+  const before = t0 + 44_000;
+  const wrong = () => db().prepare("SELECT COUNT(*) n FROM events WHERE account_uuid IS 'wrong'").get().n;
+  assert.equal(settledUnderTheseRules(), false);
+
+  const left = [];
+  const r = await attributeHistory({ before, pause: 0, turn: async (fn) => { await fn(); left.push(wrong()); } });
+  assert.ok(left.length > 3 && left[0] > left[1] && left[1] > left[2], `other work gets its turn between pages: ${left}`);
+  assert.equal(r.minChangedTs, t0 + 1);
+  assert.equal(wrong(), 1_001, 'calls from the line on are the re-checks\' own');
+  assert.equal(settledUnderTheseRules(), true);
+
+  // The re-check takes those, across pages as well, and the ones nobody settled.
+  db().exec("UPDATE events SET account_uuid = NULL WHERE ts < " + (t0 + 30_000));
+  assert.equal(attributeEvents({ since: t0 + 30_000 }).changed, 29_999 + 1_001);
+  assert.equal(db().prepare("SELECT COUNT(*) n FROM events WHERE account_uuid IS NOT 'mine'").get().n, 0);
 });
 
 test('the rules calls are billed by follow every new record, from whichever process wrote it', () => {

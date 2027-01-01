@@ -3,7 +3,7 @@ import { ingestAll, ingestPaths, placeRecords } from './ingest.js';
 import { ingestLive } from './live.js';
 import {
   discoverAccounts, attributeSessions, attributeLimitEvents,
-  listAccounts, accountLabel, resolveAccountEmails, setLabel, attributeEvents,
+  listAccounts, accountLabel, resolveAccountEmails, setLabel, attributeEvents, attributeHistory, settledUnderTheseRules,
 } from './accounts.js';
 import { calibrateAll, verifyWindowModel } from './calibrate.js';
 import { overview, modelBreakdown, liveSessions, inUse, boxes, versionNotes, machineOnce, landingOnce, storagePanel, surveyNow } from './api.js';
@@ -80,16 +80,26 @@ async function refresh({ quiet = false, force = false, reattribute = 'recent' } 
   attributeSessions();
   attributeLimitEvents();
   resolveAccountEmails();
-  // Per-call attribution. A full pass on startup and explicit ingests; otherwise
-  // re-check the last six hours so late-arriving identity records still land.
-  const a = attributeEvents(reattribute === 'all' ? { all: true } : { since: Date.now() - 6 * 3600_000 });
+  // Per-call attribution. A full pass on explicit ingests, and on startup when the rules changed;
+  // otherwise re-check the last six hours so late-arriving identity records still land. Starting
+  // under the rules of last time, the full pass is owed but can wait for everything else (resettle).
+  const owed = reattribute === 'start' && settledUnderTheseRules();
+  const all = reattribute === 'all' || (reattribute === 'start' && !owed);
+  const a = attributeEvents(all ? { all: true } : { since: Date.now() - 6 * 3600_000 });
   const live = ingestLive();
-  invalidateCaches(reattribute === 'all', [res.minNewTs, a.minChangedTs, importedSince()], [live.oldest]);
+  invalidateCaches(all, [res.minNewTs, a.minChangedTs, importedSince()], [live.oldest]);
   calibrateAll();
   // Other agents' sessions: read apart from Claude's, and never a reason for the above to fail.
   let agents = null;
   try { repriceAgents(); agents = await ingestAgents({ force }); } catch (err) { if (!quiet) console.error(`agents: ${err.message}`); }
-  return { ...res, agents, ms: Date.now() - t0 };
+  return { ...res, agents, owed, ms: Date.now() - t0 };
+}
+
+/** Every call the index holds, settled again behind whatever is being served. */
+async function resettle(turn) {
+  const a = await attributeHistory({ before: Date.now() - 6 * 3600_000, turn });
+  await turn(() => invalidateCaches(false, [a.minChangedTs], [0]));
+  return a;
 }
 
 /**
@@ -1374,7 +1384,7 @@ export async function runCli(argv) {
           web: !flags['no-web'] && cmd !== 'tui',
           notifications: !flags['no-notify'] && process.env.CLAUDE_TRACKER_NOTIFY !== '0',
           refresh,
-          fastRefresh,
+          fastRefresh, resettle,
           afterSync,
         });
         return; // the dashboards own the process from here

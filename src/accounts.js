@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { discoverProfiles } from './paths.js';
-import { db, tx } from './db.js';
+import { db, tx, getMeta, setMeta } from './db.js';
 import { accountAggregates } from './aggregates.js';
 
 /**
@@ -836,43 +838,94 @@ function createResolver(d) {
   return resolve;
 }
 
+/** The rules below, as this process runs them: which version of this file it read. */
+const RULES = createHash('sha256').update(fs.readFileSync(fileURLToPath(import.meta.url))).digest('hex').slice(0, 16);
+/** Whether the whole history was last settled under these same rules. */
+export const settledUnderTheseRules = () => getMeta('attribution_rules') === RULES;
+
+/** How many calls are held in memory at a time. An index has millions, and all of them at once came to over 2 GB. */
+const PAGE = 20_000;
+const CALL = 'rowid id, session_id, config_dir, ts, account_uuid';
+
+/** Calls a page at a time, in an order that settling the ones already given does not disturb. */
+const everyCall = function* (before = Infinity) {
+  const q = db().prepare(`SELECT ${CALL} FROM events WHERE rowid > ? ORDER BY rowid LIMIT ${PAGE}`);
+  for (let at = -1, rows; (rows = q.all(at)).length; at = rows.at(-1).id) yield rows.filter((r) => r.ts < before);
+};
+const unattributed = function* () {
+  const q = db().prepare(`SELECT ${CALL} FROM events WHERE account_uuid IS NULL AND rowid > ? ORDER BY rowid LIMIT ${PAGE}`);
+  for (let at = -1, rows; (rows = q.all(at)).length; at = rows.at(-1).id) yield rows;
+};
+const callsSince = function* (since) {
+  const q = db().prepare(`SELECT ${CALL} FROM events WHERE (ts, rowid) > (?, ?) ORDER BY ts, rowid LIMIT ${PAGE}`);
+  for (let ts = since, id = -1, rows; (rows = q.all(ts, id)).length; { ts, id } = rows.at(-1)) yield rows;
+};
+
+/** Settle some calls; `out` counts them. */
+function settle(rows, out) {
+  const resolve = buildResolver();
+  const upd = db().prepare('UPDATE events SET account_uuid = ?, account_source = ? WHERE rowid = ?');
+  for (const r of rows) {
+    const [acct, src] = resolve(r.session_id, r.config_dir, r.ts);
+    if (acct !== r.account_uuid) { upd.run(acct, src, r.id); out.changed++; out.minChangedTs = Math.min(out.minChangedTs ?? Infinity, r.ts); }
+  }
+  out.checked += rows.length;
+}
+
+/** Refusals and status-line readings belong to the account their whole group was settled on. */
+function settleMarks({ since = 0, all = false, includeNull = true }) {
+  const d = db();
+  const resolve = buildResolver();
+  for (const l of d.prepare(`SELECT l.id, l.session_id, l.ts, l.limit_type, l.resets_at, COALESCE(l.config_dir, s.config_dir) config_dir FROM limit_events l
+      LEFT JOIN sessions s ON s.session_id = l.session_id
+      WHERE ${includeNull || all ? 'l.account_uuid IS NULL OR ' : ''}l.ts >= ?`).all(all ? 0 : since)) {
+    const acct = resolve.groupAccount(l.limit_type, l.resets_at, l.session_id, l.ts) ?? resolve(l.session_id, l.config_dir, l.ts)[0];
+    if (acct) d.prepare('UPDATE limit_events SET account_uuid = ? WHERE id = ?').run(acct, l.id);
+  }
+  // A reading's reset time says whose window it read.
+  const updU = d.prepare('UPDATE utilization SET account_uuid = ? WHERE rowid = ?');
+  const from = all ? 0 : Math.min(since, Date.now() - 8 * 86400e3);
+  for (const u of d.prepare('SELECT rowid id, limit_type, resets_at, account_uuid, session_id, ts FROM utilization WHERE resets_at IS NOT NULL AND ts >= ?').all(from)) {
+    const acct = resolve.groupAccount(u.limit_type, Math.round(u.resets_at / 1000), u.session_id, u.ts);
+    if (acct && acct !== u.account_uuid) updU.run(acct, u.id);
+  }
+}
+
 /**
  * Resolve an account for every call that needs one: all unattributed calls,
  * plus everything since `since`. The recent re-check covers the race where calls
  * land a moment before the record announcing the switch that produced them.
  */
 export function attributeEvents({ since = 0, all = false, includeNull = true } = {}) {
-  const d = db();
-  const resolve = buildResolver();
-  const cols = 'call_id, session_id, config_dir, ts, account_uuid';
-  const rows = all
-    ? d.prepare(`SELECT ${cols} FROM events`).all()
-    : includeNull
-      ? d.prepare(`SELECT ${cols} FROM events WHERE account_uuid IS NULL OR ts >= ?`).all(since)
-      : d.prepare(`SELECT ${cols} FROM events WHERE ts >= ?`).all(since);
-  const upd = d.prepare('UPDATE events SET account_uuid = ?, account_source = ? WHERE call_id = ?');
-  let changed = 0, minChangedTs = Infinity;
+  const out = { checked: 0, changed: 0, minChangedTs: null };
   tx(() => {
-    for (const r of rows) {
-      const [acct, src] = resolve(r.session_id, r.config_dir, r.ts);
-      if (acct !== r.account_uuid) { upd.run(acct, src, r.call_id); changed++; minChangedTs = Math.min(minChangedTs, r.ts); }
+    if (all) for (const rows of everyCall()) settle(rows, out);
+    else {
+      if (includeNull) for (const rows of unattributed()) settle(rows, out);
+      for (const rows of callsSince(since)) settle(rows, out);
     }
-    // A refusal belongs to the account its whole group was settled on.
-    for (const l of d.prepare(`SELECT l.id, l.session_id, l.ts, l.limit_type, l.resets_at, COALESCE(l.config_dir, s.config_dir) config_dir FROM limit_events l
-        LEFT JOIN sessions s ON s.session_id = l.session_id
-        WHERE ${includeNull || all ? 'l.account_uuid IS NULL OR ' : ''}l.ts >= ?`).all(all ? 0 : since)) {
-      const acct = resolve.groupAccount(l.limit_type, l.resets_at, l.session_id, l.ts) ?? resolve(l.session_id, l.config_dir, l.ts)[0];
-      if (acct) d.prepare('UPDATE limit_events SET account_uuid = ? WHERE id = ?').run(acct, l.id);
-    }
-    // So does a status-line reading: its reset time says whose window it read.
-    const updU = d.prepare('UPDATE utilization SET account_uuid = ? WHERE rowid = ?');
-    const from = all ? 0 : Math.min(since, Date.now() - 8 * 86400e3);
-    for (const u of d.prepare('SELECT rowid id, limit_type, resets_at, account_uuid, session_id, ts FROM utilization WHERE resets_at IS NOT NULL AND ts >= ?').all(from)) {
-      const acct = resolve.groupAccount(u.limit_type, Math.round(u.resets_at / 1000), u.session_id, u.ts);
-      if (acct && acct !== u.account_uuid) updU.run(acct, u.id);
-    }
+    settleMarks({ since, all, includeNull });
+    if (all) setMeta('attribution_rules', RULES);
   });
-  return { checked: rows.length, changed, minChangedTs: Number.isFinite(minChangedTs) ? minChangedTs : null };
+  return out;
+}
+
+/**
+ * The whole history again, under the rules this version has, while everything else
+ * goes on: each page is a transaction of its own, taken in `turn` with whatever else
+ * writes. Calls after `before` are left to the re-checks of recent ones.
+ */
+export async function attributeHistory({ before, turn, pause = 10 }) {
+  const out = { checked: 0, changed: 0, minChangedTs: null };
+  const pages = everyCall(before);
+  for (let more = true; more;) {
+    await turn(() => tx(() => {
+      const { value, done } = pages.next();
+      if (done) { settleMarks({ all: true }); setMeta('attribution_rules', RULES); more = false; } else settle(value, out);
+    }));
+    await new Promise((r) => setTimeout(r, pause));
+  }
+  return out;
 }
 
 /** The rules calls are billed by, for asking which account a session is on. */
