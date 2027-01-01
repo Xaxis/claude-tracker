@@ -113,6 +113,8 @@ export async function findDeploy({ commit, repo, checkout, deploys }, tops) {
 /* --- the service's part -------------------------------------------------------------- */
 
 const version = (() => { try { return JSON.parse(fs.readFileSync(path.join(REPO_DIR, 'package.json'), 'utf8')).version; } catch { return '0'; } })();
+/** The token is no good any more, said by what reads tokens: a 401 from a sign-in page or a proxy in front is a failure like others. */
+const ended = (err) => err.status === 401 && ['ended', 'unauthorized'].includes(err.code);
 const list = (v) => (Array.isArray(v) ? v : []);
 const between = (v, min, max, dflt) => (Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : dflt);
 
@@ -129,7 +131,8 @@ export function startLink({ local, log = () => {} }) {
     handed: new Map(),    // command id -> { signed, outcome }, null until there is one: the same again is answered the same
     owed: new Map(),      // command or job id -> what to answer
     turns: new Map(),     // what is being done, by session: in the order asked
-    jobs: new Set(), ws: null,
+    jobs: new Set(),      // those looked up, until their answer is taken
+    ws: null,
   });
 
   async function loop() {
@@ -147,7 +150,7 @@ export function startLink({ local, log = () => {} }) {
         if (me.fails) log('Overlook: reached again');
         Object.assign(me, { fails: 0, since: null, error: null });
       } catch (err) {
-        if (err.status === 401) {
+        if (ended(err)) {
           endLink(link, err.message);
           log(`Overlook: this machine is no longer connected: ${err.message} Nothing more is sent. Sessions here go on as they were.`);
           leave();
@@ -290,6 +293,8 @@ export function startLink({ local, log = () => {} }) {
       for (const k of Object.keys(body)) if (!(k in news) && !['sessions', 'level', 'board', 'outcomes'].includes(k)) delete body[k];
     }
     if (!Object.keys(news).length && !body.board && !body.outcomes && now - me.toldAt < SAY_ALL) return;
+    // Less let out, or unlinked, while this was put together.
+    if (levelOf() !== level || linkOf()?.token !== me.link.token) return;
     const { body: r } = await call(me.link, 'POST', '/state', body);
     me.toldAt = Date.now();
     for (const [k, s] of Object.entries(news)) me.said.set(k, s);
@@ -325,7 +330,7 @@ export function startLink({ local, log = () => {} }) {
     if (commands.length) {
       const all = await local.sessions();
       // Not looked yet: they are handed over again.
-      if (!all) { me.due = 0; return; }
+      if (!all) { me.due = me.workAt + 3 * SECOND; return; }
       const sessions = new Set(all.map((s) => s.id));
       for (const c of commands) take(me, c, sessions);
     }
@@ -335,11 +340,15 @@ export function startLink({ local, log = () => {} }) {
   const owe = (me, id, outcome) => { me.owed.set(id, outcome); if (!me.fails) wake(); };
   async function answer(me) {
     for (const [id, outcome] of me.owed) {
+      let taken = true;
       try { await call(me.link, 'POST', `/work/${id}`, outcome); } catch (err) {
-        if (!(err.status >= 400 && err.status < 500) || err.status === 401 || err.status === 429) throw err;
+        taken = false;
+        if (!(err.status >= 400 && err.status < 500) || ended(err) || err.status === 429) throw err;
         if (err.status !== 409) log(`Overlook: it would not take an answer: ${err.message}`);   // 409: it has one
       }
       me.owed.delete(id);
+      // A job whose answer isn't taken is handed over again, and not looked up again.
+      if (taken) me.jobs.delete(id);
     }
   }
 
@@ -404,11 +413,11 @@ export function startLink({ local, log = () => {} }) {
   }
 
   function job(me, j) {
-    if (typeof j?.id !== 'string' || !/^job_[\w-]{1,400}$/.test(j.id) || j.kind !== 'find_deploy' || me.jobs.has(j.id) || me.owed.has(j.id)) return;
+    if (typeof j?.id !== 'string' || !/^job_[\w-]{1,400}$/.test(j.id) || j.kind !== 'find_deploy' || me.jobs.has(j.id)) return;
     me.jobs.add(j.id);
     places();
     // One at a time, whatever it hands over.
-    me.git = (me.git ?? Promise.resolve()).then(() => findDeploy(j, tops)).then((deploy) => owe(me, j.id, { outcome: 'done', deploy }), () => owe(me, j.id, { outcome: 'failed' })).finally(() => me.jobs.delete(j.id));
+    me.git = (me.git ?? Promise.resolve()).then(() => findDeploy(j, tops)).then((deploy) => owe(me, j.id, { outcome: 'done', deploy }), () => owe(me, j.id, { outcome: 'failed' }));
   }
 
   /* --- the nudge -------------------------------------------------------------------- */
@@ -440,7 +449,7 @@ export function startLink({ local, log = () => {} }) {
     const done = () => { clearInterval(beat); if (me.ws === self) me.ws = null; try { ws.close(); } catch { /* closed */ } };
     const self = { at, close: done };
     me.ws = self;
-    ws.onopen = () => send({ topic, event: 'phx_join', join_ref: '1', payload: { config: { broadcast: { ack: false, self: false }, presence: { key: '' }, private: false } } });
+    ws.onopen = () => send({ topic, event: 'phx_join', join_ref: '1', payload: { config: { broadcast: { ack: false, self: false }, presence: { key: '', enabled: false }, private: false } } });
     ws.onclose = done;
     ws.onerror = done;
     ws.onmessage = ({ data }) => {

@@ -6,6 +6,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 import { fakeBrowser, fakeOverlook } from '../fakes/overlook.js';
 import { canonical } from '../src/signed.js';
 
@@ -276,10 +277,16 @@ test('the board and fallback are set by a browser as by the owner, with the same
   assert.equal((await said(O.send('board', { args: { project: 'MARK-folder', on: true } }))).outcome, 'done');
   assert.ok((await owner('GET', '/board/settings')).projects['MARK-folder'].on);
   await until('the board\'s setting told', () => O.now.boardSettings?.['MARK-folder']);
+  // One that came by syncing, from another machine: that one's to tell.
+  const db = new DatabaseSync(path.join(data, 'tracker.db'));
+  db.exec('PRAGMA busy_timeout = 5000');
+  db.prepare("INSERT INTO board_entries (id, at, seq, project, task, kind, by_kind, machine, doc) VALUES ('peer:1', ?, 1, 'MARK-folder', 'peer:1', 'task', 'owner', 'peer', ?)").run(Date.now(), JSON.stringify({ title: 'MARK-peer' }));
+  db.close();
   const task = await owner('POST', '/board/add', { project: 'MARK-folder', title: 'MARK-task' });
   await until('the task told', () => O.board.some((e) => e.id === task.id && e.title === 'MARK-task'));
   await sleep(600);
   assert.equal(O.board.filter((e) => e.id === task.id).length, 1, 'once');
+  assert.deepEqual(O.board.filter((e) => e.id.startsWith('peer')), []);
   assert.equal((await said(O.send('board', { args: { project: 'MARK-folder', on: false } }))).outcome, 'done');
   // Codex is not here, so it can't be chosen, by anyone.
   const r = await said(O.send('fallback', { args: { mode: 'auto', provider: 'codex', model: 'gpt-5' } }));
@@ -368,6 +375,25 @@ test('another browser is let in at the machine, only if its key has the id asked
   O.browsers.pop();
 });
 
+test('a browser removed while what it asked waits its turn is not obeyed', t.opts, async () => {
+  const tablet = fakeBrowser('Safari on iPadOS');
+  O.browsers.push(tablet);
+  assert.equal((await said(O.send('key.approve', { args: { key: tablet.id, publicKey: tablet.publicKey, label: tablet.label, person: tablet.person, may: ['run'] } }))).outcome, 'done');
+  const [slowly, after] = ['slowly', 'after-it'].map((d) => path.join(home, 'Projects', d));
+  for (const d of [slowly, after]) fs.mkdirSync(d);
+  fs.writeFileSync(path.join(slowly, '.fake-start'), JSON.stringify({ after: 4000 }));
+  const first = O.send('start', { args: { cwd: slowly } }), second = O.send('start', { by: tablet, args: { cwd: after } });
+  await until('the second taken', () => fs.existsSync(path.join(dir, 'used', JSON.parse(second.signed).nonce)));
+  assert.equal(O.answerTo(first), null, 'the first is still at it');
+  await cli(['link', '--remove', tablet.letters]);
+  assert.deepEqual(await said(second), { outcome: 'refused', reason: 'unknown_key' });
+  const made = await said(first);
+  assert.equal(made.outcome, 'done', made.error);
+  await said(O.send('stop', { session: made.result.session }));
+  assert.equal(tmux('has-session', '-t', '=after-it').status, 1);
+  O.browsers.pop();
+});
+
 test('a number used is used after a crash, and so is the list', t.opts, async () => {
   const it = O.send('type', { session: t.id, args: { text: 'before the crash' } });
   await said(it);
@@ -436,16 +462,26 @@ test('Overlook\'s own jobs are looked up in git here, and nothing else of them i
   assert.deepEqual(await said({ id: 'job_1' }), { outcome: 'done', deploy: 'd2' });
   assert.deepEqual(await said({ id: 'job_2' }), { outcome: 'failed' });
   assert.deepEqual(O.jobs.map((j) => j.id), ['job_3', '../unlink']);
+  // Turned away by something in front of Overlook: that is not the end of the link.
+  O.lie = (name) => (name === 'POST /work/job_4' ? { status: 401, body: { error: 'signed_out', message: 'Sign in first.' } } : null);
+  O.jobs = [{ ...O.jobs[0], id: 'job_4', kind: 'find_deploy', commit: a, checkout: 'shop', deploys }];
+  const tries = () => O.asked.filter((x) => x.name === 'POST /work/job_4').length;
+  await until('it turned away', tries);
+  assert.equal((await said(O.send('ping'))).outcome, 'done');
+  await sleep(2500);
+  assert.equal(tries(), 1);
+  O.lie = null;
   O.jobs = [];
   assert.deepEqual((await until('its folder found', () => O.states.find((s) => s.folders))).folders, [{ project: id, folder: shop }]);
   O.folders = [];
 });
 
-test('a nudge over a websocket has it ask at once, and without one it asks all the same', t.opts, async () => {
+test('a nudge over a websocket has it ask at once, and without one it asks all the same', t.opts, async (x) => {
   // As Supabase Realtime: joined by topic, then told.
   const got = [];
   let socket = null;
   const rt = http.createServer();
+  x.after(() => { O.nudge = null; O.everySeconds = 30; socket?.destroy(); rt.closeAllConnections(); rt.close(); });
   rt.on('upgrade', (req, s) => {
     socket = s;
     got.push({ url: req.url, headers: req.headers });
@@ -474,16 +510,12 @@ test('a nudge over a websocket has it ask at once, and without one it asks all t
   nudge();
   await answered(it, 1500);
   // However many come, one ask a second.
-  for (let i = 0; i < 50; i++) nudge();
-  await sleep(1500);
-  assert.ok(works() - before <= 3, `${works() - before} asks for 51 nudges`);
+  for (let i = 0; i < 50; i++) { nudge(); await sleep(30); }
+  assert.ok(works() - before <= 4, `${works() - before} asks for 51 nudges`);
   O.everySeconds = 30;
   nudge();
   await sleep(1200);
   O.nudge = null;
-  socket.destroy();
-  rt.closeAllConnections();
-  rt.close();
   assert.equal((await said(O.send('ping'))).outcome, 'done');
 });
 

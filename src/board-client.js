@@ -40,10 +40,12 @@ function sessionHere() {
   return process.env.CLAUDE_CODE_SESSION_ID || null;
 }
 export const inClaude = () => !!(process.env.CLAUDECODE || sessionHere());
-/** The same of any agent: one is above this, or said so. */
+/** The same of any agent: one is above this, by its own name or as what node runs. */
 export function inAgent() {
-  if (inClaude()) return true;
-  return above.some((pid) => { try { return /^(?:claude|codex|gemini|qwen|\.?opencode|copilot|goosed?|kimi)/.test(path.basename(execFileSync('ps', ['-o', 'comm=', '-p', String(pid)], { encoding: 'utf8' }).trim())); } catch { return false; } });
+  return inClaude() || above.some((pid) => {
+    const ps = (what) => { try { return execFileSync('ps', ['-o', `${what}=`, '-p', String(pid)], { encoding: 'utf8' }).trim(); } catch { return ''; } };
+    return [ps('comm'), ...ps('args').split(/\s+/).slice(0, 2)].some((w) => /^(?:claude|codex|gemini|qwen|\.?opencode|copilot|goosed?|kimi)(?:\.\w+)?$/.test(path.basename(w)));
+  });
 }
 
 /** Ask the tracker running here, with the owner's key or a session's. */

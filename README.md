@@ -20,7 +20,8 @@ which are running now.
 
 Everything stays on your machine unless you sync it with another of yours,
 over ssh. There are no dependencies, no API calls, and no network access beyond
-a loopback HTTP server you start yourself - and Slack, if you set it up.
+a loopback HTTP server you start yourself - and Slack or Overlook, if you set
+them up.
 
 ```
   Claude Tracker                     ● live · updated 09:32:16 · 127.0.0.1:4785
@@ -105,6 +106,7 @@ Run it from any directory once linked:
 | `claude-tracker pool add me@example.com` | sign an account into a spare, to switch to |
 | `claude-tracker pool add me@example.com --long` | the same with a year-long token, which every machine can share |
 | `claude-tracker pool import` | take another machine's year-long tokens, piped from its `pool tokens` |
+| `claude-tracker link --status` | whether this machine is linked to Overlook, what leaves it and which browsers it obeys (off until you link it) |
 | `claude-tracker slack setup` | every session in Slack, a thread each: read it, answer it, drive it |
 
 Or from inside the repo, without linking — `yarn` and `npm run` both work:
@@ -845,6 +847,68 @@ digits, new each time>`: the answer's `proof` has to be the HMAC-SHA256, in hex,
 `claude-tracker proof\n<port>\n<nonce>\n` with that file's `token` as the key.
 The commands here do; a client that doesn't is answered as before.
 
+### Linking this machine to Overlook
+
+[Overlook](https://overlook.technology) is a dashboard for the work your agents
+do. Linked to it, the sessions on this machine show there, and you can start,
+answer and stop them from your browser or phone. **It is off until you link it:
+before that nothing is sent, and nothing of it runs.**
+
+In Overlook, **Settings → Machines → Connect a machine** makes a key in that
+browser and shows a line to run here, with the key's id in it:
+
+```sh
+claude-tracker link <key id>
+```
+
+It shows a code. Press Connect in Overlook if the page shows the same one. This
+machine then checks that the browser in your line is the one that signed, shows
+whose workspace it is and who approved, and asks you. Only a yes at the terminal
+links it. The command refuses to run in an agent's session, so that none says yes
+for you by mistake; it is no wall against one set on it, which runs as you do.
+
+**What leaves this machine** is up to you, and is filtered here before it is sent:
+
+| `--level` | What is sent |
+|---|---|
+| `state` | which sessions run, whether each works, waits or is idle, its folder's name, how full its context is, and its cost. Also this machine's name, the tracker's version and which browsers it obeys |
+| `conversation` (unless you say otherwise) | also each session's name, title, folder, times and the question it waits on; the latest turns of one somebody has open; the providers here; fallback and board settings; the board and the outcome log; the names of your project folders |
+| `screen` | the same as `conversation` for now: live terminals are not built yet |
+
+It goes over HTTPS, and Overlook can read it. Sign-ins, account names, your keys
+and the sessions of machines this one syncs with are never sent. At `state`, a
+command that fails says only that it failed.
+
+**What Overlook can and can't do.** Overlook passes on what a browser asks for,
+and can't ask by itself. Each command is signed by a key that never leaves its
+browser, and this machine checks it against its own list: the browser in your
+line, those you let in here, and those a browser you gave that right let in. A
+command that is changed, late, sent twice or meant for another machine is
+refused. What is asked goes through the same checks as
+[your own key](#your-own-key-for-a-dashboard-that-acts-for-you): a provider set
+not to write still can't. By its own word Overlook can only drop a browser from
+the list, end the link, and have git look up here which deploy has a commit. It
+also serves the page those browsers sign with, so somebody able to change that
+page could misuse one that is open.
+
+A browser you trust can type into your sessions, and a session can run anything
+you can. Link only to a workspace of your own.
+
+```sh
+claude-tracker link --status             # all of this, as it stands now, and who asked for what last
+claude-tracker link --level state        # let less leave
+claude-tracker link --allow <key id>     # let another browser in: compare its twelve letters first
+claude-tracker link --remove <letters>   # stop obeying one
+claude-tracker unlink                    # stop it all, whether or not Overlook can be reached
+```
+
+After `unlink` nothing is sent and nobody is obeyed; your sessions go on. Overlook
+drops what this machine told it, except the board and the outcome log, which are
+its history. If it couldn't be reached, press Disconnect there too. `--to
+https://overlook.example.com` links to an Overlook you run yourself. What is kept
+is in `~/.claude/tracker/link/`, readable only by you: who asked for what is in
+`asked.log`, without what was typed.
+
 ### The board: sessions sharing work
 
 A project's sessions can keep one board: tasks and who has each, the commands
@@ -1485,8 +1549,10 @@ to every account on the plan.
 
 ## Privacy
 
-Everything stays on this machine, unless you sync it: then the index is copied
-to the machines you added, over ssh, and theirs to this one. The tracker reads
+Everything stays on this machine, unless you sync it or link it. Synced, the index
+is copied to the machines you added, over ssh, and theirs to this one. Linked to
+Overlook, what its level names is sent there, and the browsers you trusted can
+drive the sessions here ([all of it](#linking-this-machine-to-overlook)). The tracker reads
 Claude Code's transcripts and config files, and other agents' session files.
 Of their sign-ins it reads only who is signed in - Codex's account, email and
 plan from the identity in its `auth.json`, Gemini CLI's active Google account,
@@ -1498,7 +1564,7 @@ From the jobs holding or waiting for the GPU and CPU pool, it reads
 `CLAUDE_CODE_SESSION_ID` and `PWD`, and keeps nothing else from it.
 Notifications go through macOS's own notification centre, and into Slack when it
 is set up. With Slack set up, what your sessions say is posted to the channel you
-paired it with, and nowhere else. Its tokens are kept in
+paired it with. Its tokens are kept in
 `~/.claude/tracker/slack.json`, readable only by you. A synced machine
 can read and drive the sessions on this one, from its Slack or your dashboard
 there, only where `claude-tracker sync` says it may drive this machine. A program here holding the director key
@@ -1556,6 +1622,10 @@ depend on your own usage history.
 | `src/slack.js` | Slack's Web API and Socket Mode, and Markdown as Slack shows it |
 | `src/bridge.js` | a thread per session in Slack, and replies typed back in |
 | `src/director.js` | the local API a service drives sessions through, the events it hears, and your key's reach to synced machines |
+| `src/link.js` | this machine's side of Overlook: what it sends at each level, and the signed commands it does |
+| `src/link-client.js` | `claude-tracker link` and `unlink`: connecting, and whom it obeys |
+| `src/link-store.js` | what a linked machine keeps on disk, and how it calls Overlook |
+| `src/signed.js` | whether a command or a connection is signed by who it says |
 | `src/board.js` | the board: its entries, who has a task, who may message whom |
 | `src/board-client.js` | a session's side of it: the tool server, the hook, and `claude-tracker board` |
 | `src/signin.js` | a profile's sign-in, read and moved the way Claude Code keeps it |

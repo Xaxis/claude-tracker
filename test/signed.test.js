@@ -81,6 +81,12 @@ test('arguments are only those of the action, each of its kind', () => {
   for (const action of ['toString', '__proto__', 'constructor', 7]) assert.equal(says({ action }), 'not_allowed', String(action));
 });
 
+test('only a command of this version is one, with an end that is a number', () => {
+  for (const over of [{ type: 'overlook.link' }, { v: 2 }, { v: '1' }, { expiresAt: String(M.now + 1000) }, { expiresAt: null }, { expiresAt: M.now + 0.5 }, { expiresAt: [M.now] }]) {
+    assert.equal(says(over), 'malformed', JSON.stringify(over));
+  }
+});
+
 test('a key is let in only by its own id, with no more than its approver has', () => {
   const k = F.keys.stranger;
   const args = { key: k.id, publicKey: k.publicKey, label: 'Safari on iOS', person: 'pat@example.com', may: ['answer', 'run'] };

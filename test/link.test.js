@@ -98,8 +98,9 @@ test('only commits\' ids reach git, and nothing the repository sets up is run or
   const script = path.join(root, 'evil');
   fs.writeFileSync(script, `#!/bin/sh\necho "$0 $@" >> '${ran}'\n`, { mode: 0o755 });
   const config = path.join(repo, '.git', 'config'), was = fs.readFileSync(config, 'utf8');
-  fs.writeFileSync(config, `${was}[core]\n\tfsmonitor = ${script}\n\tsshCommand = ${script}\n\tpager = ${script}\n\thooksPath = ${root}\n[extensions]\n\tpartialClone = origin\n[remote "origin"]\n\tpromisor = true\n\turl = ext::${script} %S\n[protocol "ext"]\n\tallow = always\n[alias]\n\tmerge-base = !${script}\n[trace2]\n\teventTarget = ${ran}\n`);
+  fs.writeFileSync(config, `${was}[core]\n\trepositoryformatversion = 99\n\tfsmonitor = ${script}\n\tsshCommand = ${script}\n\tpager = ${script}\n\thooksPath = ${root}\n[extensions]\n\tpartialClone = origin\n[remote "origin"]\n\tpromisor = true\n\turl = ext::${script} %S\n[protocol "ext"]\n\tallow = always\n[alias]\n\tmerge-base = !${script}\n[trace2]\n\teventTarget = ${ran}\n`);
   try {
+    // Git refuses a repository of that format, had it read so.
     assert.equal(await findDeploy(job(), [repo]), 'd2');
     assert.equal(await findDeploy(job({ deploys: [{ id: 'd0', commit: 'b'.repeat(40) }] }), [repo]), null);
     assert.equal(fs.existsSync(ran), false, fs.existsSync(ran) && fs.readFileSync(ran, 'utf8'));
