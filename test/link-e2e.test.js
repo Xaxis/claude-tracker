@@ -21,7 +21,7 @@ const CLI = path.join(REPO, 'bin', 'cli.js'), FAKE = path.join(REPO, 'fakes', 'c
 const skip = spawnSync('tmux', ['-V']).status !== 0 && 'needs tmux';
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ct-linked-')));
 const sock = path.join(root, 'tmux.sock');
-const PORT = 27957;
+const PORT = 28417;
 const home = path.join(root, 'home'), data = path.join(home, 'data'), prof = path.join(home, '.claude'), dir = path.join(data, 'link');
 for (const x of [path.join(prof, 'projects'), path.join(prof, 'sessions'), data, path.join(root, 'bin'), path.join(root, 'tmux-tmp')]) fs.mkdirSync(x, { recursive: true });
 fs.writeFileSync(path.join(prof, 'settings.json'), '{}');
