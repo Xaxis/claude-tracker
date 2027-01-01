@@ -126,7 +126,7 @@ export function startLink({ local, log = () => {} }) {
   const rest = (ms) => new Promise((resolve) => { const t = setTimeout(resolve, ms); wake = () => { clearTimeout(t); resolve(); }; });
 
   const begin = (link) => ({
-    link, due: 0, workAt: 0, toldAt: 0, fails: 0, since: null, error: null, notice: null, dropped: '',
+    link, due: 0, workAt: 0, toldAt: 0, tellAt: 0, tellFails: 0, unsaid: null, fails: 0, since: null, error: null, notice: null, dropped: '',
     said: new Map(), level: null, focused: [], wall: false, cursors: {}, caps: {}, pagesAt: 0, folders: [],
     handed: new Map(),    // command id -> { signed, outcome }, null until there is one: the same again is answered the same
     owed: new Map(),      // command or job id -> what to answer
@@ -146,7 +146,7 @@ export function startLink({ local, log = () => {} }) {
       try {
         await answer(me);
         if (Date.now() >= me.due) await work(me);
-        await tell(me);
+        await report(me);
         if (me.fails) log('Overlook: reached again');
         Object.assign(me, { fails: 0, since: null, error: null });
       } catch (err) {
@@ -171,9 +171,26 @@ export function startLink({ local, log = () => {} }) {
   }
   function leave() { on?.ws?.close(); on = null; }
 
+  /**
+   * Telling what runs here, apart from being asked: a report that can't be made,
+   * or that Overlook won't take, would otherwise hold up commands until they
+   * had run out. Only what stops every call stops both.
+   */
+  async function report(me) {
+    if (Date.now() < me.tellAt) return;
+    try { await tell(me); Object.assign(me, { tellAt: 0, tellFails: 0, unsaid: null }); } catch (err) {
+      if (ended(err) || err.status === 429 || err.status >= 500 || err.cause || err.name === 'TimeoutError') throw err;
+      me.tellAt = Date.now() + Math.min(AGAIN_MOST, AGAIN * 2 ** me.tellFails);
+      me.tellFails = Math.min(20, me.tellFails + 1);
+      const why = `the last report was not sent or not taken: ${whyNot(err)}`;
+      if (why !== me.unsaid) log(`Overlook: ${why}`);
+      me.unsaid = why;
+    }
+  }
+
   /** For `link --status`: written when it changes, and once a minute. */
   function note(me) {
-    const now = { error: me.error, since: me.since, notice: me.notice, dropped: me.dropped || null };
+    const now = { error: me.error, since: me.since, notice: me.notice, dropped: me.unsaid ?? (me.dropped || null) };
     const key = JSON.stringify(now);
     if (me.noted === key && Date.now() - me.notedAt < 60_000) return;
     Object.assign(me, { noted: key, notedAt: Date.now() });

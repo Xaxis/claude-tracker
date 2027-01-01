@@ -548,6 +548,18 @@ test('an Overlook that is slow, huge, broken or points elsewhere gets no more th
   assert.equal((await said(O.send('ping'))).outcome, 'done');
 });
 
+test('a report Overlook will not take does not hold up what is asked', t.opts, async () => {
+  const mark = O.asked.length;
+  O.lie = (name) => (name === 'POST /state' ? { status: 400, body: { error: 'invalid', message: 'sessions: too odd' } } : null);
+  await said(O.send('ping'));   // after something is done, it tells at once
+  await until('reports refused', () => O.asked.slice(mark).filter((a) => a.name === 'POST /state').length > 2);
+  assert.deepEqual(await said(O.send('ping')), { outcome: 'done', result: {} });
+  const r = await until('it said', async () => { const { text } = await cli(['link', '--status']); return /last report was not sent or not taken: sessions: too odd/.test(text) && text; });
+  assert.doesNotMatch(r, /Not reached since/);
+  O.lie = null;
+  await until('it told again', async () => !/last report/.test((await cli(['link', '--status'])).text));
+});
+
 test('a token ended stops it for good, and leaves the sessions alone', t.opts, async () => {
   const token = O.token;
   O.token = null;
